@@ -178,6 +178,14 @@ describe('[BCNV] conversation, the bridge\'s side', function () {
     assert.equal(bridge.ofType('notification/alert-cmc').filter(e => e.content.from == null).length, 0);
   });
 
+  it('[BCNV7] an on-hold status carries its holdCode (data model 4.60.0); without one, none is written', async () => {
+    const conv = conversation(her.grant);
+    await conv.postStatus(DOC, 'on-hold', { attempt: 1, holdCode: 'daily-limit' });
+    await conv.postStatus(DOC, 'on-hold', { attempt: 1 });
+    const sent = bridge.ofType('notification/alert-cmc').map(e => e.content.hds);
+    assert.deepEqual(sent.map(h => [h.status, h.holdCode]), [['on-hold', 'daily-limit'], ['on-hold', undefined]]);
+  });
+
   it('[BCNV2] checks before writing: an invalid item or alert is refused, nothing is written', async () => {
     const conv = conversation(her.grant);
     const before = her.events.size;
@@ -185,6 +193,7 @@ describe('[BCNV] conversation, the bridge\'s side', function () {
     await assert.rejects(conv.proposeValues(DOC, [pv('c1', { status: 'kept-aside' })]), /reason is required/);
     await assert.rejects(conv.ask({ about: DOC, code: 'which-unit', candidateId: 'nope', options: ['ug/L'] }), /not a proposed value/);
     await assert.rejects(conv.postStatus(DOC, 'error', { attempt: 1 }), /errorCode is required/);
+    await assert.rejects(conv.postStatus(DOC, 'reading', { attempt: 1, holdCode: 'busy' }), /holdCode/);
     await assert.rejects(conv.postNotice('Free text, never'), /invalid hds block/);
     assert.equal(her.events.size, before);
     assert.equal(bridge.ofType('notification/alert-cmc').length, 0);

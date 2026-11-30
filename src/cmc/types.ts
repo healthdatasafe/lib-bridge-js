@@ -83,8 +83,11 @@ export interface CmcRelationship {
 export interface CmcConversation {
   /** Her two children granted to this relationship (`contribute` on received, `read` on sent); null until granted. */
   streams (): Promise<ConversationStreams | null>;
-  /** The state of the work on one document (R4: the latest by time; `attempt` from 1, a label). */
-  postStatus (about: string, status: TaskStatus, opts: { attempt: number; counts?: { proposed?: number; questions?: number; keptAside?: number; dropped?: number }; errorCode?: string }): Promise<{ alertEventId: string }>;
+  /**
+   * The state of the work on one document (R4: the latest by time; `attempt` from 1, a label). `holdCode` (data model 4.60.0,
+   * hds-lib `cmcConversation.HOLD_CODES`): why an `on-hold` waits; refused by hds-lib on any other status.
+   */
+  postStatus (about: string, status: TaskStatus, opts: { attempt: number; counts?: { proposed?: number; questions?: number; keptAside?: number; dropped?: number }; errorCode?: string; holdCode?: string }): Promise<{ alertEventId: string }>;
   /** A notice by code (`no-result-found`, `typed-text-not-read`, or `x-<vendor>-…`). */
   postNotice (code: string, about?: string): Promise<{ alertEventId: string }>;
   /**
