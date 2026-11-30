@@ -15,6 +15,8 @@ describe('[GRST] grantState', function () {
     assert.equal(await grantState(answering(() => [{ error: { id: 'invalid-access-token' } }])), 'gone');
     assert.equal(await grantState(answering(() => { throw Object.assign(new Error('x'), { innerObject: { error: { id: 'forbidden' } } }); })), 'gone');
     assert.equal(await grantState(answering(() => { throw new Error('API call result is not an Array: {"error":{"id":"invalid-access-token"}}'); })), 'gone');
+    // her account deleted: the core answers 404 unknown-resource on access-info (a PryvError carrying it, pryv 3.19+)
+    assert.equal(await grantState(answering(() => { throw Object.assign(new Error('x'), { innerObject: { id: 'unknown-resource', message: 'Unknown user' } }); })), 'gone');
     assert.equal(await grantState(answering(() => { throw new Error('fetch failed'); })), 'unknown');
     assert.equal(await grantState(answering(() => [{ error: { id: 'unexpected-error' } }])), 'unknown');
   });
