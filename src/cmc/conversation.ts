@@ -70,6 +70,7 @@ export function bindConversation (b: ConversationBinding): CmcConversation {
       const hds: Record<string, unknown> = { kind: 'task-status', about, status, attempt: opts.attempt };
       if (opts.counts != null) hds.counts = opts.counts;
       if (opts.errorCode != null) hds.errorCode = opts.errorCode;
+      if (opts.holdCode != null) hds.holdCode = opts.holdCode;
       return await alert(hds);
     },
 

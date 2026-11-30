@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.20.4] - 2026-11-30
+
+### Added
+
+- **`CmcConversation.postStatus` passes an optional `holdCode`** (data model 4.60.0, hds-lib `cmcConversation.HOLD_CODES`:
+  `daily-limit`, `busy`, `paused`): why an `on-hold` waits, so the person's app can say more than "cannot read it right
+  now" (plan 128, B-2026-11-30-12). hds-lib refuses it on any other status. Additive: a bridge that passes none writes
+  what it wrote before. hds-lib 2.81.0 → 2.88.0 (its check knows the field). Test `[BCNV7]`, and a `[BCNV2]` refusal.
+
 ## [0.20.3] - 2026-11-27
 
 ### Changed
