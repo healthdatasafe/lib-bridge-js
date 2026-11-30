@@ -1,6 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [0.20.5] - 2026-11-30
+
+### Fixed
+
+- **A grant whose account was deleted is gone** (`grantState`): the core answers access-info with HTTP 404
+  `unknown-resource` when her account no longer exists (checked on demo, 2026-11-30), which was `unknown`, so the
+  relationship was never torn down and a bridge kept scanning it (hds-reader-engine, plan 128 B-2026-11-30-20). Network
+  failures and other errors stay `unknown`.
 
 ### Changed
 

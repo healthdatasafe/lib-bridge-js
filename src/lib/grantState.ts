@@ -2,8 +2,9 @@
  * Is a data grant still live? Lifted from bridge-mira's `revokedGrant.ts` (plan 129).
  *
  * Only an explicit answer from the core counts as gone: `invalid-access-token` (revoked or
- * deleted) or `forbidden` (expired) on access-info. A network failure or any other error is
- * `unknown`, so a transient outage never tears a relationship down.
+ * deleted), `forbidden` (expired), or `unknown-resource` (her account deleted: HTTP 404 on
+ * access-info, checked on demo 2026-11-30) on access-info. A network failure or any other error
+ * is `unknown`, so a transient outage never tears a relationship down.
  */
 
 interface ApiConnection { api: (calls: any[]) => Promise<any> }
@@ -11,7 +12,7 @@ interface ApiConnection { api: (calls: any[]) => Promise<any> }
 export type GrantState = 'live' | 'gone' | 'unknown';
 
 /** Error ids on access-info that mean the grant no longer exists. */
-const GONE_IDS: readonly string[] = ['invalid-access-token', 'forbidden'];
+const GONE_IDS: readonly string[] = ['invalid-access-token', 'forbidden', 'unknown-resource'];
 
 const NOT_AN_ARRAY = 'API call result is not an Array: ';
 
