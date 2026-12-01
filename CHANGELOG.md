@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- Dependencies: cross-spawn 7.1.2 (dev, Dependabot critical GHSA-ghv9-86vm-4v8m, B-2026-12-01-3). Lockfile only.
+
 ## [0.22.0] - 2026-12-01
 
 ### Added
