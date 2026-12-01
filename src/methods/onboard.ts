@@ -6,6 +6,8 @@ import type { AppError } from '../errors/index.ts';
 import * as user from './user.ts';
 import ShortUniqueId from 'short-unique-id';
 import { advertiseNewUserToPlugins, requiredPermissionsAndStreams } from '../lib/plugins.ts';
+import { checkedRequesterDisplay } from '../lib/requesterDisplay.ts';
+import type { RequesterDisplay } from '../lib/requesterDisplay.ts';
 
 const { getConfig, getLogger } = boiler;
 let _logger: ReturnType<typeof getLogger> | null = null;
@@ -24,6 +26,7 @@ const settings: {
   consentMessage: string | null;
   partnerURLs: any;
   ensureBaseStreams?: unknown;
+  requesterDisplay?: RequesterDisplay | null;
 } = {
   requestingAppId: null,
   requestedPermissions: null,
@@ -38,6 +41,8 @@ async function init (): Promise<void> {
   const config = await getConfig();
   settings.requestingAppId = config.get<string>('service:appId');
   settings.consentMessage = config.get<string>('service:consentMessage');
+  // checked now: a malformed value is a 400 on every onboarding, so the bridge must not start with it
+  settings.requesterDisplay = checkedRequesterDisplay(config.get('service:requesterDisplay'));
   // Accept both `baseURL` (lib convention) and `baseUrl` (bridge convention).
   const exposedUrl = config.get<string>('baseURL') ?? config.get<string>('baseUrl');
   settings.returnURL = exposedUrl + '/user/onboard/finalize/';
@@ -93,7 +98,9 @@ async function initiate (partnerUserId: string, redirectURLs: RedirectURLs, webh
               type: 'note/txt',
               content: settings.consentMessage
             }
-      }
+      },
+    // the bridge's self-declared name on the sign-in page (open-pryv.io rc.94+; older cores ignore it)
+    ...(settings.requesterDisplay != null ? { requesterDisplay: settings.requesterDisplay } : {})
   };
   const response = await fetch(settings.apiAccessURL!, {
     method: 'POST',
