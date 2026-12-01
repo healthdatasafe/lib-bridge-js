@@ -262,6 +262,7 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:invite:expiresInSeconds` | `invite.expiresInSeconds` | `604800` (7 days) | invite lifetime |
 | `cmc:invite:features` | `invite.features` | `{ chat: false, systemMessaging: true }` | features offered on the invite |
 | `cmc:invite:displayName` | `invite.displayName` | the app code (null or empty falls back to it) | how the bridge is named to the person on its invites; never the person's username |
+| `cmc:invite:profileEndpoint` | `invite.profileEndpoint` | `null` (invites carry no profile) | the bridge account's profile share, sent on every invite as `requesterMeta.hdsProfile`: the person's app shows the bridge account's profile name and picture. **Holds a token: Dokku env or `localConfig.yml`, never git.** Malformed: one warning at start, then ignored. See below |
 | `cmc:inbox:intervalS` | `inbox.intervalS` | `30` | inbox poll interval |
 | `cmc:inbox:lagS` | `inbox.lagS` | `120` | how far behind now the inbox reads |
 | `cmc:inbox:initialCursor` | `inbox.initialCursor` | `null` | Pryv seconds where a first run starts reading the inbox (set by a migration) |
@@ -272,6 +273,27 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:webhooks:publicBaseUrl` | `webhooks.publicBaseUrl` | `null` | public base URL of the bridge for webhooks |
 | `service:apiEndpointHostPattern` | `apiEndpointHostPattern` | `null` (refuses every accept) | allowed host of an accepted apiEndpoint, anchored at the end |
 | `service:patientAppBaseUrl` | `patientAppBaseUrl` | `null` | HDS app base for `patientUrl` |
+
+#### The bridge's profile name and picture on its invites (`cmc:invite:profileEndpoint`)
+
+Opt-in, and on for every bridge HDS ships (data-model `APP-DESCRIPTION.md` § "The requester's profile"). The person's
+app reads the bridge account's `profile-display-name` and `profile-avatar` through one `shared` read-only access on the
+bridge account, and shows them beside `username@host`. The bridge's own token cannot create that access (it holds
+`manage` on its CMC leaf only), so the operator mints it once:
+
+1. Set the bridge account's display name and picture (a raster PNG, JPEG or WebP of at most 512 KB) in the account app.
+2. With a **personal** token of the bridge account, run hds-lib's `appDescription.ensureProfileShare(connection)`. It
+   creates the `shared` access `hds-requester-profile` (`read` on the two profile streams only) or returns the
+   existing one, and returns its `apiEndpoint`, token included. Run it again any time to read the endpoint back.
+3. Store it as `cmc:invite:profileEndpoint` in the bridge's runtime config: a Dokku env var (dev-boiler maps env
+   with the `__` separator: `cmc__invite__profileEndpoint`), or the gitignored `localConfig.yml` in local
+   development. **Never in git**: the endpoint embeds the token.
+
+It must be the bridge account's own share: the person's app checks that the endpoint's account is the account the
+platform names as the requester and that the access is exactly that read-only share, and shows nothing otherwise.
+Revoking the access (`hds-requester-profile`) stops it for every invite; invites already accepted keep no copy of
+the picture. A malformed value (not `https`, no token, a query or fragment) logs one warning when the module starts
+and is ignored; invites then go out without the profile.
 
 ### The standard conversation (`rel.conversation`)
 

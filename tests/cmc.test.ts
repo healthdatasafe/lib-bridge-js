@@ -172,6 +172,53 @@ describe('[CMC] CMC relationship module', function () {
     assert.equal(bridge.events.find(e => e.id === open.inviteEventId)!.content.requesterMeta.displayName, 'HDS Reader');
   });
 
+  describe('[CMIP] cmc:invite:profileEndpoint (plan 147)', function () {
+    const PROFILE = 'https://tok-profile@bridge.datasafe.test/';
+    const formSpec = { version: 1, title: { en: 'Load' }, permissions: [{ streamId: 'health', level: 'read' }], sections: [] } as any;
+    let proto: any;
+    let originalWarn: any;
+    const warns: string[] = [];
+    before(() => {
+      proto = Object.getPrototypeOf(boiler.getLogger('cmip-probe'));
+      originalWarn = proto.warn;
+      proto.warn = function (this: any, message: unknown, meta: unknown) {
+        if (this._name().endsWith(':cmc')) warns.push(String(message));
+        return originalWarn.call(this, message, meta);
+      };
+    });
+    after(() => { if (proto) proto.warn = originalWarn; });
+    beforeEach(() => { warns.length = 0; });
+    const metaOf = (id: string) => bridge.events.find(e => e.id === id)!.content.requesterMeta;
+
+    it('[CMIP1] set: every invite carries requesterMeta.hdsProfile, with and without a formSpec; the marker stays', async () => {
+      make({ invite: { profileEndpoint: PROFILE } });
+      const plain = await cmcRel.createInvite({ expectedUsername: 'alice' });
+      assert.deepEqual(metaOf(plain.inviteEventId).hdsProfile, { apiEndpoint: PROFILE });
+      assert.equal(metaOf(plain.inviteEventId).hdsExpectedUsername, 'alice');
+      const withSpec = await cmcRel.createInvite({ formSpec, requestedPermissions: [{ streamId: 'health', level: 'read' }] });
+      assert.deepEqual(metaOf(withSpec.inviteEventId).hdsProfile, { apiEndpoint: PROFILE });
+      assert.deepEqual(warns, []);
+    });
+
+    it('[CMIP2] unset: no hdsProfile, no warning', async () => {
+      const r = await cmcRel.createInvite({});
+      assert.equal(metaOf(r.inviteEventId).hdsProfile, undefined);
+      assert.deepEqual(warns, []);
+    });
+
+    for (const bad of ['not a url', 'http://tok@bridge.datasafe.test/', 'https://bridge.datasafe.test/', 'https://tok@bridge.datasafe.test/?auth=x']) {
+      it(`[CMIP3] malformed (${bad}): ignored with one warning that never shows the value, the invite still goes out`, async () => {
+        make({ invite: { profileEndpoint: bad } });
+        const r = await cmcRel.createInvite({});
+        await cmcRel.createInvite({});
+        assert.equal(metaOf(r.inviteEventId).hdsProfile, undefined);
+        assert.equal(warns.length, 1, 'one warning, at context creation');
+        assert.ok(warns[0]!.includes('cmc:invite:profileEndpoint'));
+        assert.ok(!warns[0]!.includes(bad), 'the value is never logged');
+      });
+    }
+  });
+
   it('[CMIB] createInvite refuses webhooks/accessCreation forbidden while webhooks are on; creates a missing bare scope', async () => {
     make({ webhooks: { enabled: true, publicBaseUrl: 'https://bridge.datasafe.test' } });
     for (const feature of ['webhooks', 'accessCreation']) {

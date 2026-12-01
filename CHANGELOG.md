@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.22.0] - 2026-12-01
+
+### Added
+
+- **`cmc:invite:profileEndpoint`** (option `invite.profileEndpoint`): the bridge account's profile share, sent on every
+  invite as `requesterMeta.hdsProfile`, so the person's app shows the bridge account's profile name and picture (data
+  model `APP-DESCRIPTION.md` § "The requester's profile", plan 147). Opt-in, on for every bridge HDS ships. The operator
+  mints it once with hds-lib `appDescription.ensureProfileShare` and a personal token of the bridge account (a bridge
+  token cannot create an access), and stores it in the Dokku env, never in git (README § "CMC configuration").
+  Checked when the module starts: a malformed value logs one warning, never its value, and is ignored. `[CMIP1-3]`.
+
+### Changed
+
+- hds-lib 2.88.0 → 2.96.0 (`appDescription.profileEndpointOf`).
+
 ## [0.21.0] - 2026-12-01
 
 ### Added

@@ -227,8 +227,12 @@ export interface CmcRelationshipsOptions {
   appCode?: string;
   /** The bridge account's connection. Default: the lib's bridge account. */
   bridgeConnection?: () => unknown;
-  /** `cmc:invite:*`. `displayName`: how the bridge is named to the person on its invites (default: the app code). */
-  invite?: { expiresInSeconds?: number; features?: { chat?: boolean; systemMessaging?: boolean }; displayName?: string };
+  /**
+   * `cmc:invite:*`. `displayName`: how the bridge is named to the person on its invites (default: the app code).
+   * `profileEndpoint`: the bridge account's profile share, sent on every invite as `requesterMeta.hdsProfile` so the
+   * person sees its profile name and picture (plan 147; default none; malformed is ignored with a warning).
+   */
+  invite?: { expiresInSeconds?: number; features?: { chat?: boolean; systemMessaging?: boolean }; displayName?: string; profileEndpoint?: string | null };
   inbox?: { intervalS?: number; lagS?: number; initialCursor?: number | null };
   scope?: { pollIntervalS?: number };
   reconcile?: { intervalS?: number };

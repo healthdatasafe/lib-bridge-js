@@ -93,8 +93,12 @@ export async function createInvite (ctx: Ctx, s: ScopeState, p: CreateInvitePara
     // made the person read her own username as the inviter. The binding is the marker below; accept reads
     // displayName only on a legacy invite that has no marker (mira's earlier invites)
     displayName: ctx.o.invite.displayName,
-    // the marker tells a new invite from a legacy one: '' = no expected username
-    requesterMeta: { [EXPECTED_USERNAME_KEY]: expected ?? '' },
+    // the marker tells a new invite from a legacy one: '' = no expected username. `hdsProfile`: the bridge
+    // account's profile name and picture, shown to the person (cmc:invite:profileEndpoint, plan 147)
+    requesterMeta: {
+      [EXPECTED_USERNAME_KEY]: expected ?? '',
+      ...(ctx.o.invite.profileEndpoint != null ? { hdsProfile: { apiEndpoint: ctx.o.invite.profileEndpoint } } : {})
+    },
     requestedPermissions: requestedPermissions as any[],
     mode: 'single-use' as const,
     // explicit: @pryv/cmc defaults both to true, and a chat nobody reads must not be offered
