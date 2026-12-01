@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.21.0] - 2026-12-01
+
+### Added
+
+- **`service:requesterDisplay`**: the bridge's own name (and optional purpose line and logo) on its onboarding access
+  request, shown on the sign-in page as self-declared instead of the bare `appId` (open-pryv.io 2.0.0-rc.94; older
+  cores ignore it). Optional; checked at start with the core's rules (`requesterDisplayProblems`,
+  `checkedRequesterDisplay`): a malformed value would fail every onboarding with a 400, so it stops the bridge
+  instead. A catalogued app's catalogue name still wins on the sign-in page. `[RQDP1-3]`.
+
 ## [0.20.5] - 2026-11-30
 
 ### Fixed

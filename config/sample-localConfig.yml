@@ -30,4 +30,11 @@ service:
     - streamId: partner-stream
       level: manage
       defaultName: Partner
-  consentMessage: Connect HDS with Partner. -- to be detailed -- 
+  consentMessage: Connect HDS with Partner. -- to be detailed --
+  # Optional: the name (and purpose line, logo) shown on the sign-in page instead of the appId, marked as
+  # self-declared (open-pryv.io rc.94+; older cores ignore it). Name 1-64 characters with a letter or digit,
+  # purpose up to 140, text or { <lang>: text }; logoUri https, shown only if the core lists its host in
+  # access:logoHosts. Checked at start: a malformed value stops the bridge.
+  # requesterDisplay:
+  #   name: Partner
+  #   purpose: { en: Imports your Partner data, fr: Importe vos données Partner }
