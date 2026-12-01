@@ -3,7 +3,7 @@
  * storage on the credential event, relationship leases and telemetry.
  */
 import boiler from 'dev-boiler';
-import { cmc, pryv } from 'hds-lib';
+import { appDescription, cmc, pryv } from 'hds-lib';
 import type { StatusClass } from 'hds-observability-js';
 import {
   bridgeConnection as libBridgeConnection, getUserParentStreamId, getActiveUserStreamId, isValidCmcUserKey
@@ -22,7 +22,13 @@ export const CREDENTIAL_TYPE = 'credentials/pryv-api-endpoint';
 export interface Resolved {
   appCode: string;
   scopeStreamId: string;
-  invite: { expiresInSeconds: number; features: { chat?: boolean; systemMessaging?: boolean }; displayName: string };
+  invite: {
+    expiresInSeconds: number;
+    features: { chat?: boolean; systemMessaging?: boolean };
+    displayName: string;
+    /** The bridge account's profile share, sent as `requesterMeta.hdsProfile`; null when unset or malformed */
+    profileEndpoint: string | null;
+  };
   inbox: { intervalMs: number; lagS: number; initialCursor: number | null };
   scopePollMs: number;
   reconcileMs: number;
@@ -83,6 +89,7 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
   const pick = <T>(opt: T | undefined, key: string, def: T): T => opt !== undefined ? opt : (c(key) ?? def);
   const appCode = pick(options.appCode, 'cmc:appCode', DEFAULTS.appCode);
   const pattern = pick<string | null>(options.apiEndpointHostPattern, 'service:apiEndpointHostPattern', null);
+  const logger = getLogger('cmc');
   const o: Resolved = {
     appCode,
     scopeStreamId: cmc.appScope(appCode),
@@ -90,7 +97,8 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
       expiresInSeconds: pick(options.invite?.expiresInSeconds, 'cmc:invite:expiresInSeconds', DEFAULTS.invite.expiresInSeconds),
       features: pick(options.invite?.features, 'cmc:invite:features', DEFAULTS.invite.features),
       // how the bridge is named to the person on its invite; never the person's own username
-      displayName: pick<string | null>(options.invite?.displayName, 'cmc:invite:displayName', null) || appCode
+      displayName: pick<string | null>(options.invite?.displayName, 'cmc:invite:displayName', null) || appCode,
+      profileEndpoint: resolveProfileEndpoint(pick<string | null>(options.invite?.profileEndpoint, 'cmc:invite:profileEndpoint', null), logger)
     },
     inbox: {
       intervalMs: 1000 * pick(options.inbox?.intervalS, 'cmc:inbox:intervalS', DEFAULTS.inbox.intervalS),
@@ -120,10 +128,25 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     now: options.now ?? (() => Date.now()),
     sleep: options.sleep ?? ((ms: number) => new Promise(resolve => { setTimeout(resolve, ms).unref(); })),
     isScheduler: options.isScheduler ?? (() => isSchedulerWorker()),
-    logger: getLogger('cmc'),
+    logger,
     seen: { activeRelationships: null, cursor: null },
     rel: () => { throw new Error('cmc: context not wired'); }
   };
+}
+
+/**
+ * `cmc:invite:profileEndpoint` (plan 147): the bridge account's profile share (hds-lib
+ * `appDescription.ensureProfileShare`, minted by the operator: a bridge token cannot create an access). A malformed
+ * value is ignored with one warning, never a crash: invites then go out without the requester profile. The value
+ * embeds a token, so it is never logged.
+ */
+export function resolveProfileEndpoint (raw: unknown, logger: { warn: (msg: string) => void }): string | null {
+  if (raw == null || raw === '') return null;
+  const endpoint = appDescription.profileEndpointOf({ hdsProfile: { apiEndpoint: raw } });
+  if (endpoint == null) {
+    logger.warn('cmc: cmc:invite:profileEndpoint is not a valid profile-share endpoint (https, token, no query or fragment); ignored, invites go out without the requester profile');
+  }
+  return endpoint;
 }
 
 export function nowS (ctx: Ctx): number {
