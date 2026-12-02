@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-02
+
+### Fixed
+
+- **A worker runs its plugin's `stop()` on SIGTERM / SIGINT** before it exits (B-2026-12-01-38). Workers used to exit at
+  once on the signal the master forwards, so a plugin never released what it held outside the process: the Reader
+  engine's account lease stayed held after `dokku ps:stop` and the next engine waited about 4 min for it to expire. The
+  call is bounded by `start:shutdownTimeoutMs` less 1 s; a `stop()` that hangs or fails is logged and the worker
+  exits 0. `PluginBridge.stop()` is the new hook (default: nothing). `[WSD1-3]`, `[WSDC1-2]` (real cluster worker).
+
 ### Security
 
 - Dependencies: cross-spawn 7.1.2 (dev, Dependabot critical GHSA-ghv9-86vm-4v8m, B-2026-12-01-3). Lockfile only.

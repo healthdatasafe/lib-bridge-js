@@ -26,6 +26,7 @@ start:
   # On SIGTERM / SIGINT the master forwards the signal and waits this long for its workers to exit before killing
   # them (a worker that handles the signal can finish the job it runs). Keep it below the orchestrator's stop timeout
   # (Docker: 10 s by default). Also the code default, since a bridge's own default-config.yml replaces this file.
+  # Each worker gives its plugin's stop() this bound less 1 s, then exits on its own.
   shutdownTimeoutMs: 8000
 
 # Logging
