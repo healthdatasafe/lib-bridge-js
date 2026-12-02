@@ -7,6 +7,7 @@ import { initCacheMaster } from './lib/cache.ts';
 import { createCrashLoopMonitor, type CrashLoopIncident } from './lib/crashLoopMonitor.ts';
 import { createSchedulerRole } from './lib/schedulerRole.ts';
 import { DEFAULT_SHUTDOWN_TIMEOUT_MS, stopWorkers } from './lib/stopWorkers.ts';
+import { installWorkerShutdown } from './lib/workerShutdown.ts';
 
 // New Relic APM agent removed (plan 88): no vendor SDK runs in the process.
 // Crash-loops are now detected by the host collector's container-uptime metric
@@ -36,6 +37,7 @@ export default async function startCluster (plugin?: PluginBridge, configDir?: s
   const logger = getLogger('start');
 
   const config = await getConfig();
+  const shutdownTimeoutMs = config.get<number>('start:shutdownTimeoutMs') ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
   if (cluster.isPrimary) {
     initCacheMaster();
     logger.info(`Master process ${process.pid} is running`);
@@ -87,7 +89,6 @@ export default async function startCluster (plugin?: PluginBridge, configDir?: s
     // stop reforking (cancels any pending backoff/escalation timer), forward the
     // signal to workers, wait for them to exit (bounded, stopWorkers.ts), then exit
     // cleanly. `once` so a repeated signal can't re-enter.
-    const shutdownTimeoutMs = config.get<number>('start:shutdownTimeoutMs') ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
     const onSignal = (signal: NodeJS.Signals): void => {
       const workers = Object.values(cluster.workers ?? {}).filter(w => w != null);
       logger.info(`Master ${process.pid} received ${signal}; stopping ${workers.length} worker(s), waiting up to ${shutdownTimeoutMs} ms`);
@@ -110,6 +111,13 @@ export default async function startCluster (plugin?: PluginBridge, configDir?: s
       monitor.workerExited(worker.id, code, signal, worker.exitedAfterDisconnect === true);
     });
   } else {
+    // The plugin's stop() on SIGTERM / SIGINT (B-2026-12-01-38), 1 s inside the master's bound so the worker exits
+    // on its own. Installed before launch: a signal during boot still stops what the plugin has started.
+    installWorkerShutdown({
+      plugin,
+      timeoutMs: Math.max(0, shutdownTimeoutMs - 1000),
+      logger: { info: (m) => logger.info(m), warn: (m) => logger.warn(m) }
+    });
     await server.launch(plugin);
     // Accept both the lib convention (`baseURL`) and the bridge convention
     // (`baseUrl`, used by bridge-mira for its OAuth redirect_uri) so the exposed

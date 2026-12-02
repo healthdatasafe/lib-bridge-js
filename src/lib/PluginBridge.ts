@@ -85,6 +85,12 @@ export default class PluginBridge {
   }
 
   /**
+   * Called once when the worker is told to stop (SIGTERM / SIGINT), bounded by `start:shutdownTimeoutMs` less 1 s.
+   * Override it to release what the plugin holds outside the process (a lease, a connection). Default: nothing.
+   */
+  async stop (): Promise<void> {}
+
+  /**
    * Must be exposed, called once at boot.
    * Use this to declare your routes.
    */
