@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { logKey } from '../src/cmc/logKey.ts';
+import { errorMessage, type Ctx } from '../src/cmc/context.ts';
+import { checkScope, newScopeState } from '../src/cmc/invite.ts';
 
 /** B-2026-11-24-8: a CMC log line or error names a relationship by a hash, never by its key (which holds a username). */
 describe('[CLK] CMC relationship keys in logs', () => {
@@ -24,5 +26,32 @@ describe('[CLK] CMC relationship keys in logs', () => {
       });
     }
     assert.deepEqual(offenders, []);
+  });
+});
+
+/** B-2026-12-03-14: "fetch failed" alone does not tell a DNS loss from a refused connection. */
+describe('[CLC] network code of a failed call in CMC logs', () => {
+  it('[CLC1] errorMessage appends the cause code, only when it is a string', () => {
+    assert.equal(errorMessage(new TypeError('fetch failed', { cause: { code: 'EAI_AGAIN' } })), 'fetch failed (EAI_AGAIN)');
+    assert.equal(errorMessage(new Error('x', { cause: { code: 42 } })), 'x');
+    assert.equal(errorMessage(new Error('x', { cause: 'y' })), 'x');
+    assert.equal(errorMessage(new Error('x')), 'x');
+    assert.equal(errorMessage('boom'), 'boom');
+    assert.equal(errorMessage(null), 'null');
+  });
+
+  it('[CLC2] the scope check logs the code and keeps it out of the public health error', async () => {
+    const errors: string[] = [];
+    const ctx = {
+      o: { scopeStreamId: ':_cmc:apps:x', appCode: 'x' },
+      now: () => 1,
+      logger: { info: () => {}, warn: () => {}, error: (m: string) => { errors.push(m); } },
+      bridge: () => ({ api: async () => { throw new TypeError('fetch failed', { cause: { code: 'EAI_AGAIN' } }); } })
+    } as unknown as Ctx;
+    const s = newScopeState();
+    assert.equal(await checkScope(ctx, s), false);
+    assert.equal(await checkScope(ctx, s), false);
+    assert.deepEqual(errors, ['CMC scope FAULTY, first connects will fail: CMC scope: fetch failed (EAI_AGAIN)'], 'logged once');
+    assert.equal(s.health.lastError, 'CMC scope: fetch failed');
   });
 });

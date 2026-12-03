@@ -171,8 +171,11 @@ export function recordError (code: CmcErrorCode): void {
   bridgeTelemetry.recordError(code);
 }
 
+/** An error for the log, with its cause's code when it has one: "fetch failed (EAI_AGAIN)". */
 export function errorMessage (e: unknown): string {
-  return (e as Error)?.message ?? String(e);
+  const message = (e as Error)?.message ?? String(e);
+  const code = e instanceof Error ? (e.cause as { code?: unknown } | null | undefined)?.code : undefined;
+  return typeof code === 'string' ? `${message} (${code})` : message;
 }
 
 function asRecord (clientData: Record<string, unknown> | undefined): CmcRelationshipRecord | null {

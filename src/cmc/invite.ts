@@ -46,8 +46,9 @@ export async function checkScope (ctx: Ctx, s: ScopeState): Promise<boolean> {
     s.health.healthy = true;
     s.health.lastError = null;
   } catch (e) {
-    const error = 'CMC scope: ' + errorMessage(e);
-    if (s.health.healthy || s.health.lastError !== error) ctx.logger.error('CMC scope FAULTY, first connects will fail: ' + error);
+    // Bridges answer `lastError` on their public health route: no network code there, only in the log.
+    const error = 'CMC scope: ' + ((e as Error)?.message ?? String(e));
+    if (s.health.healthy || s.health.lastError !== error) ctx.logger.error('CMC scope FAULTY, first connects will fail: CMC scope: ' + errorMessage(e));
     s.health.healthy = false;
     s.health.lastError = error;
   }
