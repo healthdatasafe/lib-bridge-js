@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- **`cmc`: a grant's `apiEndpoint` must be in canonical form**: the host checked is the host called, any other form is refused.
+
 ## [0.24.1] - 2026-12-03
 
 ### Changed

@@ -153,11 +153,23 @@ export function nowS (ctx: Ctx): number {
   return ctx.now() / 1000;
 }
 
-/** Fail closed: no pattern, no accepted host. */
+/** Fail closed: no pattern, no accepted host. Canonical endpoints only. */
 export function hostAllowed (ctx: Ctx, apiEndpoint: string): boolean {
   if (ctx.o.hostPattern == null) return false;
   try {
-    return ctx.o.hostPattern.test(new URL(apiEndpoint).hostname);
+    if (apiEndpoint.length > 1024 || apiEndpoint.split('://').length !== 2) return false;
+    // The host checked must be the host called: pryv.Connection splits the endpoint with its own
+    // parser, so an endpoint the two parsers read differently is refused.
+    const { endpoint } = pryv.utils.extractTokenAndAPIEndpoint(apiEndpoint);
+    const given = new URL(apiEndpoint);
+    const used = new URL(endpoint);
+    if (used.href !== endpoint || used.search !== '' || used.hash !== '') return false;
+    if (given.protocol !== used.protocol || given.host !== used.host || given.password !== '') return false;
+    // http only on the local machine (tests); a deployed pattern never matches it.
+    if (used.protocol !== 'https:' && !(used.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(used.hostname))) return false;
+    // An account root only (`/` or `/<username>/`): below it an account serves content of its own.
+    if (!/^\/([a-z0-9-]+\/)?$/i.test(used.pathname)) return false;
+    return ctx.o.hostPattern.test(used.hostname);
   } catch {
     return false;
   }
