@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-03
+
+### Added
+
+- **`conversation.postServiceState`** (plan 128 Q2, data model 4.75.0): the alert `service-state`, what she can ask the contact in
+  the relationship now. Checked by hds-lib (the fields of each state, `busy` refused); an `until` not later than now is refused here.
+
+### Changed
+
+- hds-lib 2.114.0 (from 2.96.0).
+
 ## [0.23.0] - 2026-12-02
 
 ### Fixed
