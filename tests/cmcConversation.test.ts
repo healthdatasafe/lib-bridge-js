@@ -186,6 +186,24 @@ describe('[BCNV] conversation, the bridge\'s side', function () {
     assert.deepEqual(sent.map(h => [h.status, h.holdCode]), [['on-hold', 'daily-limit'], ['on-hold', undefined]]);
   });
 
+  it('[BCNV8] a service-state (data model 4.75.0) is posted checked: no field but its own, busy and a past until refused', async () => {
+    const conv = conversation(her.grant);
+    const until = Math.floor(Date.now() / 1000) + 3600;
+    await conv.postServiceState({ state: 'limited', reason: 'daily-limit', what: ['picture'], scope: 'system', until, version: 5, used: 3 } as any);
+    await conv.postServiceState({ state: 'available', version: 6 });
+    const sent = bridge.ofType('notification/alert-cmc').map(e => e.content);
+    assert.deepEqual(sent.map(c => c.hds), [
+      { kind: 'service-state', state: 'limited', version: 5, reason: 'daily-limit', what: ['picture'], scope: 'system', until },
+      { kind: 'service-state', state: 'available', version: 6 }
+    ]);
+    assert.equal(sent[0].code, 'hds-service-state');
+    await assert.rejects(conv.postServiceState({ state: 'limited', until: 1000, version: 7 }), (e: any) => e instanceof CmcRelationshipError && e.id === 'invalid-state');
+    for (const bad of [{ state: 'limited', reason: 'busy' }, { state: 'limited', reason: 'paused' }, { state: 'paused', until }, { state: 'paused', reason: 'daily-limit' }, { state: 'available', scope: 'system' }, { state: 'limited-soon' }, { state: 'limited', what: ['all'] }]) {
+      await assert.rejects(conv.postServiceState({ version: 7, ...bad } as any), /invalid hds block/, JSON.stringify(bad));
+    }
+    assert.equal(bridge.ofType('notification/alert-cmc').length, 2);
+  });
+
   it('[BCNV2] checks before writing: an invalid item or alert is refused, nothing is written', async () => {
     const conv = conversation(her.grant);
     const before = her.events.size;

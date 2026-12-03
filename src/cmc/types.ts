@@ -80,6 +80,16 @@ export interface CmcRelationship {
  * relationship. Items are written on her account through the data grant, alerts on the bridge account's collectors
  * stream. Every item and alert is checked before it is written (hds-lib `cmcConversation`).
  */
+/** A `service-state` (data model 4.75.0): codes, a version and a time, never a count. */
+export interface ServiceStateSaid {
+  state: 'available' | 'limited' | 'paused';
+  version: number;
+  reason?: string;
+  what?: Array<'chart' | 'picture'>;
+  scope?: 'person' | 'relationship' | 'system';
+  until?: number;
+}
+
 export interface CmcConversation {
   /** Her two children granted to this relationship (`contribute` on received, `read` on sent); null until granted. */
   streams (): Promise<ConversationStreams | null>;
@@ -90,6 +100,12 @@ export interface CmcConversation {
   postStatus (about: string, status: TaskStatus, opts: { attempt: number; counts?: { proposed?: number; questions?: number; keptAside?: number; dropped?: number }; errorCode?: string; holdCode?: string }): Promise<{ alertEventId: string }>;
   /** A notice by code (`no-result-found`, `typed-text-not-read`, or `x-<vendor>-…`). */
   postNotice (code: string, about?: string): Promise<{ alertEventId: string }>;
+  /**
+   * What she can ask this contact in the relationship now, said up front, about no document (data model 4.75.0, CONVERSATION.md
+   * § What the contact can be asked now). The fields that go with each state, and `busy` refused, are checked by hds-lib; a
+   * `version` higher than every earlier one, who is told and how often (2 per 24 h) are the caller's. Only once the apps read it.
+   */
+  postServiceState (state: ServiceStateSaid): Promise<{ alertEventId: string }>;
   /**
    * Write proposed values of one document on her received child (`kind` and `about` filled in), idempotent per
    * `candidateId` (R5), then one `proposed-values` alert when anything was created or updated.

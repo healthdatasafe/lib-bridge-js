@@ -78,6 +78,18 @@ export function bindConversation (b: ConversationBinding): CmcConversation {
       return await alert(about == null ? { kind: 'notice', code } : { kind: 'notice', code, about });
     },
 
+    async postServiceState (state) {
+      const hds: Record<string, unknown> = { kind: 'service-state', state: state.state, version: state.version };
+      if (state.reason != null) hds.reason = state.reason;
+      if (state.what != null) hds.what = state.what;
+      if (state.scope != null) hds.scope = state.scope;
+      if (state.until != null) {
+        if (state.until <= Date.now() / 1000) throw new CmcRelationshipError('invalid-state', 'service-state: until is not later than now');
+        hds.until = state.until;
+      }
+      return await alert(hds);
+    },
+
     async proposeValues (about, values) {
       const contents = values.map(v => ({ kind: 'proposed-value', about, ...v }));
       const res: ProposedValuesWritten = await cv.writeProposedValues(person(), await required(), about, contents);

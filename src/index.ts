@@ -41,7 +41,7 @@ export { createCmcRelationships, CmcRelationshipError } from './cmc/index.ts';
 export type {
   CmcRelationships, CmcRelationship, CmcRelationshipRecord, CmcHooks, CmcRelationshipsOptions, CmcScopeHealth,
   CreateInviteParams, CreateInviteResult, PendingScopeRequest, ScopeOptions, ScopeAnswer, ChangeContext, EndReason,
-  SystemAlert, WebhookScopes, CmcConversation
+  SystemAlert, WebhookScopes, CmcConversation, ServiceStateSaid
 } from './cmc/index.ts';
 // The standard conversation (data-model 4.22.0), the contact's side bound to one relationship (also `rel.conversation`)
 export { bindConversation } from './cmc/conversation.ts';
