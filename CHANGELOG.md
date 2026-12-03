@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-03
+
+### Changed
+
+- **`cmc` log lines carry the network code of a failed fetch**, e.g. `fetch failed (EAI_AGAIN)` (B-2026-12-03-14). The
+  scope health's `lastError`, which bridges answer on their public health route, is unchanged.
+
 ## [0.24.0] - 2026-12-03
 
 ### Added
