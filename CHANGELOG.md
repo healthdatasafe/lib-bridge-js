@@ -2,10 +2,23 @@
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-03
+
 ### Changed
 
 - **`cmc` log lines carry the network code of a failed fetch**, e.g. `fetch failed (EAI_AGAIN)` (B-2026-12-03-14). The
   scope health's `lastError`, which bridges answer on their public health route, is unchanged.
+
+## [0.24.0] - 2026-12-03
+
+### Added
+
+- **`conversation.postServiceState`** (plan 128 Q2, data model 4.75.0): the alert `service-state`, what she can ask the contact in
+  the relationship now. Checked by hds-lib (the fields of each state, `busy` refused); an `until` not later than now is refused here.
+
+### Changed
+
+- hds-lib 2.114.0 (from 2.96.0).
 
 ## [0.23.0] - 2026-12-02
 
