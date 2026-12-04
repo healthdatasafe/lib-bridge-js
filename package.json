@@ -1,12 +1,13 @@
 {
   "name": "lib-bridge-js",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "Bridge framework library for HDS partner integrations",
   "type": "module",
   "main": "dist/src/index.js",
   "exports": {
     ".": "./dist/src/index.js",
     "./test": "./dist/tests/helpers/testServer.js",
+    "./error-detail": "./dist/src/lib/errorDetail.js",
     "./*": "./*"
   },
   "engines": {

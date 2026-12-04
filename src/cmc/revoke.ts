@@ -10,7 +10,7 @@ import { grantState } from '../lib/grantState.ts';
 import { deleteCredentialFromBridgeAccount } from '../methods/user.ts';
 import { cacheDel } from '../lib/cache.ts';
 import {
-  getEntry, listEntries, withLease, hostAllowed, againKey, forgetHook, record, recordError, errorMessage,
+  getEntry, listEntries, withLease, hostAllowed, againKey, forgetHook, record, recordError, errorDetail,
   type Ctx, type Entry
 } from './context.ts';
 import { publishStatus } from './status.ts';
@@ -26,7 +26,7 @@ export async function teardownLocked (ctx: Ctx, userKey: string, generation: str
   try {
     await ctx.hooks.onRevoked(ctx.rel(entry), reason);
   } catch (e) {
-    ctx.logger.warn(`cmc teardown ${logKey(userKey)}: onRevoked failed (${entry.record.relationshipId}), record kept: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc teardown ${logKey(userKey)}: onRevoked failed (${entry.record.relationshipId}), record kept: ${errorDetail(e)}`);
     return 'hook-failed';
   }
   const deleted = await deleteCredentialFromBridgeAccount(userKey, {

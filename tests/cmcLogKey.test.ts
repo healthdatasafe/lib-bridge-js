@@ -51,7 +51,8 @@ describe('[CLC] network code of a failed call in CMC logs', () => {
     const s = newScopeState();
     assert.equal(await checkScope(ctx, s), false);
     assert.equal(await checkScope(ctx, s), false);
-    assert.deepEqual(errors, ['CMC scope FAULTY, first connects will fail: CMC scope: fetch failed (EAI_AGAIN)'], 'logged once');
+    assert.equal(errors.length, 1, 'logged once');
+    assert.match(errors[0]!, /^CMC scope FAULTY, first connects will fail: CMC scope: TypeError: fetch failed \(EAI_AGAIN\) \[at .*cmcLogKey\.test\.ts:\d+\)/);
     assert.equal(s.health.lastError, 'CMC scope: fetch failed');
   });
 });

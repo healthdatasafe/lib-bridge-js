@@ -9,7 +9,7 @@
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
-import { CmcRelationshipError, createContext, getEntry, listEntries, record, errorMessage, type Ctx, type Entry } from './context.ts';
+import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, type Ctx, type Entry } from './context.ts';
 import { inboxTick } from './inbox.ts';
 import { scopeTick, widen, replace, requestDataSet, openRequest } from './scope.ts';
 import { ensureLive, firstConnectAllowed, reportAccessError, revoke } from './revoke.ts';
@@ -84,7 +84,7 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
     const entries = await listEntries(ctx);
     const step = entries.length > 0 ? ctx.o.reconcileMs / entries.length : 0;
     entries.forEach((e, i) => later(Math.floor(i * step), () => {
-      reconcileOne(ctx, e.userKey).catch(err => ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${errorMessage(err)}`));
+      reconcileOne(ctx, e.userKey).catch(err => ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${logDetail(err)}`));
     }));
   };
 
@@ -96,7 +96,7 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
     const t0 = ctx.now();
     loop.running = loop.run()
       .catch(e => {
-        ctx.logger.warn(`cmc ${loop.name}: ${errorMessage(e)}`);
+        ctx.logger.warn(`cmc ${loop.name}: ${logDetail(e)}`);
         if (loop.name === 'inbox') record('cmc:inbox-poll', '5xx', t0, ctx);
       })
       .finally(() => { loop.running = undefined; });

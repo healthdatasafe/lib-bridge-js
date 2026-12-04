@@ -4,7 +4,8 @@
  * the patient URL built on `service:patientAppBaseUrl`.
  */
 import { cmc, cmcDocuments, cmcFormSpec } from 'hds-lib';
-import { errorMessage, nowS, CmcRelationshipError, type Ctx } from './context.ts';
+import { nowS, CmcRelationshipError, logDetail, type Ctx } from './context.ts';
+import { safeMessage } from '../lib/errorDetail.ts';
 import { assertWebhooksAllowed } from './scope.ts';
 import { EXPECTED_USERNAME_KEY } from './accept.ts';
 import type { CmcScopeHealth, CreateInviteParams, CreateInviteResult } from './types.ts';
@@ -47,8 +48,8 @@ export async function checkScope (ctx: Ctx, s: ScopeState): Promise<boolean> {
     s.health.lastError = null;
   } catch (e) {
     // Bridges answer `lastError` on their public health route: no network code there, only in the log.
-    const error = 'CMC scope: ' + ((e as Error)?.message ?? String(e));
-    if (s.health.healthy || s.health.lastError !== error) ctx.logger.error('CMC scope FAULTY, first connects will fail: CMC scope: ' + errorMessage(e));
+    const error = 'CMC scope: ' + safeMessage(e);
+    if (s.health.healthy || s.health.lastError !== error) ctx.logger.error('CMC scope FAULTY, first connects will fail: CMC scope: ' + logDetail(e));
     s.health.healthy = false;
     s.health.lastError = error;
   }

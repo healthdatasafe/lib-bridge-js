@@ -604,6 +604,35 @@ describe('[CMC] CMC relationship module', function () {
     assert.equal(calls.revoked.length, 1);
   });
 
+  it('[CMVI] B-2026-12-04-1: one reconcile pass, a deleted account and one answering HTML never fail a live one; lines carry the cause', async () => {
+    make({ reconcile: { intervalS: 0.03 } });
+    const a = await connect('alice', 5000); // her core answers an HTML page
+    const b = await connect('bob', 5001); // live
+    const c = await connect('carol', 5002); // her account deleted: 404 unknown-resource
+    await t.inboxTick();
+    const ctx = await t.ctx();
+    const lines: string[] = [];
+    ctx.logger.warn = (m: string) => { lines.push(m); };
+    a.grant.state = 'html';
+    c.grant.state = 'deleted';
+    // alice's own plugin step fails too, on the HTML answer it got
+    hooks.onChange = async (rel, ch) => {
+      if (rel.userKey === KEY('alice')) await a.grant.api([{ method: 'events.get', params: {} }]);
+      calls.change.push({ userKey: rel.userKey, ...ch });
+    };
+    calls.change.length = 0;
+    await t.reconcileTick();
+    for (let i = 0; i < 100 && (calls.change.length < 1 || calls.revoked.length < 1 || lines.length < 1); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(calls.change.map(x => x.userKey), [KEY('bob')], 'the live relationship is polled in the same pass');
+    assert.deepEqual(calls.revoked.map(x => [x.userKey, x.reason]), [[KEY('carol'), 'grant-gone']], 'the deleted account is handled as gone');
+    assert.equal(await getCredentialEvent(KEY('carol')), null);
+    assert.ok(await getCredentialEvent(KEY('alice')) != null, 'an HTML answer is no proof: alice is kept');
+    assert.equal(b.grant.state, 'live');
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0]!, /^cmc dispatch [0-9a-f]{12}: onChange failed: SyntaxError: Unexpected token '<', "<!DOCTYPE "\.\.\. is not valid JSON \[at .*cmcFake\.ts:\d+\)/);
+    assert.ok(!lines[0]!.includes('alice'));
+  });
+
   it('[CMVD] lease owner token, generation-checked teardown', async () => {
     const a = await connect('alice', 5000, 't1', 'bc-a');
     await t.inboxTick();
