@@ -203,7 +203,7 @@ async function refuse (ctx: Ctx, event: any, reason: RefusalReason, started: num
     }
   }
   try {
-    await cmc.revokeRelationship(ctx.bridge(), { accessId: relationshipId, scopeStreamId: ctx.o.scopeStreamId });
+    await cmc.revokeRelationship(ctx.bridge(), { accessId: relationshipId, scopeStreamId: ctx.o.scopeStreamId, waitForCompletion: false });
   } catch (e) {
     ctx.logger.warn(`cmc accept: revoke of refused ${relationshipId} failed: ${errorMessage(e)}`);
   }

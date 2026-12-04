@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-04
+
+### Security
+
+- pryv 3.22.0: stricter apiEndpoint parsing (through hds-lib 2.116.0).
+
+### Changed
+
+- **hds-lib 2.116.0** (pryv 3.22.0, @pryv/cmc 3.26.0). `pryv.Connection` / `extractTokenAndAPIEndpoint` now throw
+  `Invalid apiEndpoint: ambiguous URL` on an endpoint other parsers could read differently; the `cmc` canonical-form check
+  (0.24.2) already refuses those.
+- **`cmc` revokes stay a write**: @pryv/cmc 3.26.0's `revokeRelationship` waits for the trigger's outcome by default (up to 60 s);
+  the bridge's revoke (`revoke()`, inside its lease) and the revoke of a refused accept pass `waitForCompletion: false`, as before.
+
 ## [0.24.3] - 2026-12-04
 
 ### Security
