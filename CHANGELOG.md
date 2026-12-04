@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.24.3] - 2026-12-04
+
 ### Security
 
 - **Logs name no user:** the access log writes the route's pattern, not the URL; a client error logs the keys of its `errorObject`, a server error its stack; onboarding and sync-status lines name a user by its hash (B-2026-12-03-24).
