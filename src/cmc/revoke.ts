@@ -97,7 +97,7 @@ export async function revoke (ctx: Ctx, userKey: string): Promise<void> {
     const entry = await getEntry(userKey);
     if (entry == null) return 'none';
     await publishStatus(ctx, entry, { kind: 'disconnected' });
-    await cmc.revokeRelationship(ctx.bridge(), { accessId: entry.record.relationshipId, scopeStreamId: entry.record.scopeStreamId });
+    await cmc.revokeRelationship(ctx.bridge(), { accessId: entry.record.relationshipId, scopeStreamId: entry.record.scopeStreamId, waitForCompletion: false });
     return await teardownLocked(ctx, userKey, entry.record.generation, 'revoked-by-bridge');
   }, ctx.o.leaseTtlMs);
   if (res.busy) throw new Error(`cmc revoke ${logKey(userKey)}: relationship busy`);
