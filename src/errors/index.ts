@@ -23,6 +23,10 @@ interface LogResponse extends Response {
 
 const REGEXP_URL = /^(https?:\/\/)?([\w-]+\.)+[\w-]+(\/[\w-]*)*$/;
 
+function errorKeysOf (o: unknown): string[] | undefined {
+  return o != null && typeof o === 'object' ? Object.keys(o) : undefined;
+}
+
 /**
  * Middleware for express to manage errors
  */
@@ -31,9 +35,10 @@ function expressErrorHandler (err: AppError, req: Request, res: LogResponse, nex
   // A 4xx is the client's mistake (expired link, bad parameter, probe): warn, no stack, so it
   // neither buries real failures nor trips error-level log conditions (B-2026-10-14-17).
   if (statusCode < 500) {
-    expressErrorLogger().warn(err.message, { statusCode, errorObject: err.errorObject });
+    // The keys of errorObject only: its values can name a user.
+    expressErrorLogger().warn(err.message, { statusCode, errorKeys: errorKeysOf(err.errorObject) });
   } else {
-    expressErrorLogger().error(err.message, err);
+    expressErrorLogger().error(err.message, { statusCode, errorKeys: errorKeysOf(err.errorObject), stack: err.stack });
   }
   if (res.headersSent) {
     next(err);
@@ -115,7 +120,7 @@ function assertValidURL (url: string, extraMessage = ''): void {
  */
 function assertValidPartnerUserId (partnerUserId: string): void {
   if (partnerUserId != null && validateUserPartnerId(partnerUserId)) return;
-  const e: AppError = new Error(`Invalid userPartnerId "${partnerUserId}"`);
+  const e: AppError = new Error('Invalid userPartnerId');
   e.statusCode = 400;
   throw e;
 }

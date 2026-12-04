@@ -24,7 +24,9 @@ function doLog (req: Request, res: LogResponse): void {
     // eventually log 404 elswhere
     return;
   }
-  logger().info(`${req.method} ${req.url} ${res.statusCode}`);
+  // The route's pattern (`/user/:userId`), never the URL itself: paths and queries carry user ids and tokens.
+  const path = req.route?.path != null ? req.baseUrl + String(req.route.path) : req.baseUrl + '/*';
+  logger().info(`${req.method} ${path} ${res.statusCode}`);
 }
 
 export default expressLogger;

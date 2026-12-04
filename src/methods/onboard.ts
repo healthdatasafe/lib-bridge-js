@@ -4,6 +4,7 @@ import * as pryvService from '../lib/pryvService.ts';
 import { internalError, badRequest, serviceError } from '../errors/index.ts';
 import type { AppError } from '../errors/index.ts';
 import * as user from './user.ts';
+import { logKey } from '../cmc/logKey.ts';
 import ShortUniqueId from 'short-unique-id';
 import { advertiseNewUserToPlugins, requiredPermissionsAndStreams } from '../lib/plugins.ts';
 import { checkedRequesterDisplay } from '../lib/requesterDisplay.ts';
@@ -176,7 +177,7 @@ async function finalizeToBeCatched (partnerUserId: string, pollParam: string | s
   const currentAuthStatuses = await authStatusesGet(partnerUserId);
   const matchingStatuses = currentAuthStatuses.filter((s: any) => s.content.responseBody.poll === pollURL);
   if (matchingStatuses.length !== 1) {
-    logger().error('No matching pending request for this user', { partnerUserId, pollParam });
+    logger().error('No matching pending request for this user', { user: logKey(partnerUserId) });
     // -- redirect to partner error page
     return getErrorRedirectURLWithMessage('No matching pending request');
   }

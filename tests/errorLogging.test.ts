@@ -44,20 +44,21 @@ describe('[ERLX] expressErrorHandler log level', function () {
 
   beforeEach(() => { calls.length = 0; });
 
-  it('[ERLA] a 4xx is logged once at warn, with status and errorObject, without the stack', async () => {
+  it('[ERLA] a 4xx is logged once at warn, with status and the keys of errorObject (never its values), without the stack', async () => {
     await request(server).get('/bad');
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.level, 'warn');
     assert.equal(calls[0]!.message, 'Bad request: nope');
-    assert.deepEqual(calls[0]!.meta, { statusCode: 400, errorObject: { field: 'x' } });
+    assert.deepEqual(calls[0]!.meta, { statusCode: 400, errorKeys: ['field'] });
     await request(server).get('/unauth');
     assert.equal(calls[1]!.level, 'warn');
   });
 
-  it('[ERLB] a 5xx, and an error without a status, stay at error with the error itself', async () => {
+  it('[ERLB] a 5xx, and an error without a status, stay at error with the status and the stack, not the error object', async () => {
     await request(server).get('/internal');
     await request(server).get('/plain');
     assert.deepEqual(calls.map(c => c.level), ['error', 'error']);
-    assert.ok(calls.every(c => c.meta instanceof Error));
+    assert.ok(calls.every(c => typeof (c.meta as any).stack === 'string' && !(c.meta instanceof Error)));
+    assert.ok(calls.every(c => typeof (c.meta as any).statusCode === 'number'));
   });
 });
