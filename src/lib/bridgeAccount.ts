@@ -5,6 +5,7 @@ import boiler from 'dev-boiler';
 import { pryv } from 'hds-lib';
 import { internalError, serviceError } from '../errors/index.ts';
 import { SyncStateStore, SYNC_STATUS_TYPE } from './syncState.ts';
+import { logKey } from '../cmc/logKey.ts';
 
 const { getConfig, getLogger } = boiler;
 let _logger: ReturnType<typeof getLogger> | null = null;
@@ -228,7 +229,7 @@ async function logSyncStatus (partnerUserId: string, time: number | null = null,
     // Each call used to create an event stamped now; keep `status().lastSync` advancing.
     const merged = await syncStore.patch(partnerUserId, partial, {}, time ?? Date.now() / 1000);
     if (merged == null) {
-      logger().error('Failed creating log status on bridge account for', partnerUserId);
+      logger().error('Failed creating log status on bridge account for', logKey(partnerUserId));
       return { error: { id: 'sync-status-write-failed' } };
     }
     return { type: SYNC_STATUS_TYPE, content: merged };
