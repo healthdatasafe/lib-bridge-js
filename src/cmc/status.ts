@@ -9,7 +9,7 @@
  */
 import { cmc } from 'hds-lib';
 import { recordConnectorOutcome, isConnectorStatusAccessError, type ConnectorOutcome } from '../lib/connectorStatus.ts';
-import { errorMessage, type Ctx, type Entry } from './context.ts';
+import { logDetail, type Ctx, type Entry } from './context.ts';
 import type { SystemAlert } from './types.ts';
 import { logKey } from './logKey.ts';
 
@@ -31,7 +31,7 @@ async function write (ctx: Ctx, entry: Entry, leaf: string, outcome: ConnectorOu
       }
       return;
     }
-    ctx.logger.warn(`cmc status ${logKey(entry.userKey)}: publishing failed: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc status ${logKey(entry.userKey)}: publishing failed: ${logDetail(e)}`);
   }
 }
 

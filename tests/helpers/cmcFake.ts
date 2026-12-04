@@ -103,8 +103,15 @@ export class FakeBridge {
   }
 }
 
+/** What `res.json()` throws on an HTML page (the core answered one for an account being deleted, 2026-12-04). */
+export function htmlAnswerError (): SyntaxError {
+  try { JSON.parse('<!DOCTYPE html><html><body>Cannot POST /x/</body></html>'); } catch (e) { return e as SyntaxError; }
+  throw new Error('unreachable');
+}
+
 export class FakeGrant {
-  state: 'live' | 'gone' | 'unknown' = 'live';
+  /** `html`: the core answers an HTML page; `deleted`: her account is gone (HTTP 404 `unknown-resource`, as lib-js throws it). */
+  state: 'live' | 'gone' | 'unknown' | 'html' | 'deleted' = 'live';
   webhooks = new Map<string, { id: string, url: string, scopes: any, state: string }>();
   events: FakeEvent[] = [];
   calls: Array<{ method: string, params: any }> = [];
@@ -118,6 +125,11 @@ export class FakeGrant {
     this.calls.push(...calls);
     if (this.state === 'unknown') throw new Error('fetch failed');
     if (this.state === 'gone') throw Object.assign(new Error('API call result is not an Array'), { innerObject: { error: { id: 'invalid-access-token' } } });
+    if (this.state === 'html') throw htmlAnswerError();
+    if (this.state === 'deleted') {
+      const error = { id: 'unknown-resource', message: `Unknown user "${this.info.user.username}"` };
+      throw Object.assign(new Error(`Error for api method: "${calls[0]?.method}" >> ${error.id}: ${error.message}`), { name: 'PryvError', innerObject: error, status: 404 });
+    }
     return calls.map(c => this.one(c.method, c.params));
   }
 

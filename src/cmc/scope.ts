@@ -5,7 +5,7 @@
 import { cmc, cmcDocuments, cmcScope, cmcFormSpec, type FormSpec } from 'hds-lib';
 import { readAccessInfo } from '../lib/grantState.ts';
 import {
-  CmcRelationshipError, getEntry, saveEntry, listEntries, withLease, nowS, record, recordError, errorMessage,
+  CmcRelationshipError, getEntry, saveEntry, listEntries, withLease, nowS, record, recordError, logDetail, errorDetail,
   type Ctx, type Entry
 } from './context.ts';
 import type { PendingScopeRequest, ScopeOptions, ScopePermission } from './types.ts';
@@ -193,7 +193,7 @@ export async function scopeTick (ctx: Ctx): Promise<void> {
     try {
       await checkAnswer(ctx, entry);
     } catch (e) {
-      ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: answer check failed: ${errorMessage(e)}`);
+      ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: answer check failed: ${logDetail(e)}`);
     }
   }
 }
@@ -229,6 +229,6 @@ async function checkAnswer (ctx: Ctx, seen: Entry): Promise<void> {
       answer, scopeRequestEventId: pending.scopeRequestEventId, permissions: entry.record.grantedPermissions
     });
   } catch (e) {
-    ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: onScopeAnswer failed for ${pending.scopeRequestEventId}: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: onScopeAnswer failed for ${pending.scopeRequestEventId}: ${errorDetail(e)}`);
   }
 }

@@ -14,6 +14,7 @@ import { bridgeTelemetry, type CmcMethodId, type CmcErrorCode } from '../lib/obs
 import { isSchedulerWorker } from '../lib/schedulerRole.ts';
 import type { CmcConnection, CmcHooks, CmcRelationship, CmcRelationshipRecord, CmcRelationshipsOptions } from './types.ts';
 import { logKey } from './logKey.ts';
+import { errorDetail, safeMessage } from '../lib/errorDetail.ts';
 
 const { getConfig, getLogger } = boiler;
 
@@ -183,11 +184,25 @@ export function recordError (code: CmcErrorCode): void {
   bridgeTelemetry.recordError(code);
 }
 
-/** An error for the log, with its cause's code when it has one: "fetch failed (EAI_AGAIN)". */
+/**
+ * An error's message made safe (no URL, token, quoted value; `safeMessage`), with its cause's code when it has one:
+ * "fetch failed (EAI_AGAIN)". For a health field; a log line takes `logDetail` (class, code, frames).
+ */
 export function errorMessage (e: unknown): string {
-  const message = (e as Error)?.message ?? String(e);
+  const message = safeMessage(e);
   const code = e instanceof Error ? (e.cause as { code?: unknown } | null | undefined)?.code : undefined;
-  return typeof code === 'string' ? `${message} (${code})` : message;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(code) ? `${message} (${code})` : message;
+}
+
+/**
+ * An error for a CMC log line (`errorDetail`): class, code, message made safe, first frames. Any error's message is
+ * kept (its values removed): the module's errors are its own checks. A hook's error is the bridge's (a partner API's
+ * answer, a document): its line takes `errorDetail` itself, whose message is the runtime's or the platform's only.
+ */
+export { errorDetail };
+
+export function logDetail (e: unknown): string {
+  return errorDetail(e, { anyMessage: true });
 }
 
 function asRecord (clientData: Record<string, unknown> | undefined): CmcRelationshipRecord | null {

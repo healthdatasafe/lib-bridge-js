@@ -51,6 +51,10 @@ export type { ConversationBinding } from './cmc/conversation.ts';
 export { grantState, readAccessInfo, refusalId } from './lib/grantState.ts';
 export type { GrantState } from './lib/grantState.ts';
 
+// An error for a log line: class, code, message made safe (no URL, token, quoted value), first frames
+export { errorDetail, errorId, messageIsSafe, safeMessage, topFrames } from './lib/errorDetail.ts';
+export type { ErrorDetailOptions } from './lib/errorDetail.ts';
+
 // Logger (re-exported from dev-boiler to avoid duplicate singleton issues)
 export { getLogger } from './lib/PluginBridge.ts';
 

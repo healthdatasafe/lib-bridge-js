@@ -11,7 +11,7 @@
  */
 import { SyncStateStore } from '../lib/syncState.ts';
 import { getCmcStreamId } from '../lib/bridgeAccount.ts';
-import { nowS, recordError, record, errorMessage, type Ctx } from './context.ts';
+import { nowS, recordError, record, logDetail, type Ctx } from './context.ts';
 import { processAccept, type ArrivalOutcome } from './accept.ts';
 import { processRevokeNotice } from './revoke.ts';
 
@@ -48,7 +48,7 @@ async function processArrival (ctx: Ctx, event: any): Promise<ArrivalOutcome> {
     if (event.type === REVOKE) return await processRevokeNotice(ctx, event);
     return 'skip';
   } catch (e) {
-    ctx.logger.warn(`cmc inbox: arrival ${event.id} failed, will retry: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc inbox: arrival ${event.id} failed, will retry: ${logDetail(e)}`);
     return 'retry';
   }
 }

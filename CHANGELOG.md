@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-04
+
+### Added
+
+- **`errorDetail(err)`** (also `lib-bridge-js/error-detail`, a module with no dependency), with `safeMessage`, `messageIsSafe`,
+  `errorId`, `topFrames`: one log line per error, its class, API or system code, HTTP status, first frames (`function (file:line)`,
+  the path cut at `node_modules/` or the working directory, our own code's frames first), and its message only when its words
+  are the runtime's or the platform's (a fetch, a JSON parse, a code fault in the runtime's phrasing, a system code, a pryv API
+  error reduced to its method and error id, `HDSLibError`, `CmcRelationshipError`); `anyMessage` for a caller whose errors are
+  its own. A message kept loses its values: V8's JSON excerpt (but the start of a markup page), URLs, quoted values, long runs
+  with a digit, addresses, a host's labels before its last two (B-2026-12-04-1; Fable's review, provisional, D64).
+
+### Changed
+
+- **CMC log lines name the error** (`cmc reconcile`, `cmc dispatch`, `cmc inbox`, …): class, code, safe message and first
+  frames, where they held the raw message alone. A hook's failure (`onChange`, `onAccepted`, `onRevoked`, `onScopeAnswer`) keeps
+  the message only in the runtime's or the platform's words: it is the bridge's error, and may quote a partner's answer.
+- **The scope health's `lastError`** (answered on the public health route) is the safe message.
+- `errorMessage` keeps a cause's code only when it is a system code.
+
+### Tests
+
+- [CMVI]: one reconcile pass with a live relationship, one whose core answers an HTML page and one deleted (404
+  `unknown-resource`): the live one is polled, the deleted one torn down, the HTML one kept (an HTML answer is no proof).
+
 ## [0.25.0] - 2026-12-04
 
 ### Security

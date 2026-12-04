@@ -11,7 +11,7 @@ import { cmc } from 'hds-lib';
 import { readAccessInfo } from '../lib/grantState.ts';
 import { isValidCmcUserKey } from '../lib/bridgeAccount.ts';
 import {
-  getEntry, saveEntry, listEntries, withLease, hostAllowed, forgetHook, record, recordError, errorMessage,
+  getEntry, saveEntry, listEntries, withLease, hostAllowed, forgetHook, record, recordError, logDetail, errorDetail,
   type Ctx, type Entry
 } from './context.ts';
 import { teardownLocked } from './revoke.ts';
@@ -176,7 +176,7 @@ async function store (ctx: Ctx, userKey: string, event: any, v: Verified): Promi
       entry.record.acceptHookDone = true;
       await saveEntry(entry);
     } catch (e) {
-      ctx.logger.warn(`cmc accept ${logKey(userKey)}: onAccepted failed, reconciliation retries: ${errorMessage(e)}`);
+      ctx.logger.warn(`cmc accept ${logKey(userKey)}: onAccepted failed, reconciliation retries: ${errorDetail(e)}`);
     }
   }
   return 'done';
@@ -199,13 +199,13 @@ async function refuse (ctx: Ctx, event: any, reason: RefusalReason, started: num
     try {
       await sendAlert(ctx, { username: from.username, host: from.host, scopeStreamId: ctx.o.scopeStreamId }, REFUSAL_ALERT);
     } catch (e) {
-      ctx.logger.warn(`cmc accept: refusal alert for ${event?.id} failed: ${errorMessage(e)}`);
+      ctx.logger.warn(`cmc accept: refusal alert for ${event?.id} failed: ${logDetail(e)}`);
     }
   }
   try {
     await cmc.revokeRelationship(ctx.bridge(), { accessId: relationshipId, scopeStreamId: ctx.o.scopeStreamId, waitForCompletion: false });
   } catch (e) {
-    ctx.logger.warn(`cmc accept: revoke of refused ${relationshipId} failed: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc accept: revoke of refused ${relationshipId} failed: ${logDetail(e)}`);
   }
   return { refused: reason };
 }

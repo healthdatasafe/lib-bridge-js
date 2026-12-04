@@ -13,7 +13,7 @@ import type { Application, Request, Response } from 'express';
 import { cacheGet, cacheSet, cacheDel } from '../lib/cache.ts';
 import {
   getEntry, saveEntry, listEntries, withLease, againKey, hookKey as HOOK_KEY, forgetHook, record, recordError,
-  errorMessage, nowS, type Ctx, type Entry
+  logDetail, errorDetail, nowS, type Ctx, type Entry
 } from './context.ts';
 import { confirm } from './revoke.ts';
 import type { ChangeContext } from './types.ts';
@@ -40,7 +40,7 @@ export async function createWebhook (ctx: Ctx, entry: Entry): Promise<void> {
     record('cmc:webhook', '2xx', started, ctx);
   } catch (e) {
     record('cmc:webhook', '5xx', started, ctx);
-    ctx.logger.warn(`cmc webhook ${logKey(entry.userKey)}: create failed, reconciliation retries: ${errorMessage(e)}`);
+    ctx.logger.warn(`cmc webhook ${logKey(entry.userKey)}: create failed, reconciliation retries: ${logDetail(e)}`);
   }
 }
 
@@ -70,7 +70,7 @@ export function mountWebhookRoute (ctx: Ctx, app: Application): void {
     try {
       userKey = HOOK_ID.test(hookId) ? await lookupHook(ctx, hookId) : null;
     } catch (e) {
-      ctx.logger.warn(`cmc webhook: lookup failed: ${errorMessage(e)}`);
+      ctx.logger.warn(`cmc webhook: lookup failed: ${logDetail(e)}`);
       record('cmc:webhook', '5xx', started, ctx);
       res.status(503).json({ ok: false });
       return;
@@ -84,7 +84,7 @@ export function mountWebhookRoute (ctx: Ctx, app: Application): void {
     record('cmc:webhook', '2xx', started, ctx);
     const messages = (req.body as { messages?: unknown })?.messages;
     const scopeKeys = Array.isArray(messages) ? messages.filter((m): m is string => typeof m === 'string') : [];
-    dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: ${errorMessage(e)}`));
+    dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: ${logDetail(e)}`));
   });
 }
 
@@ -121,7 +121,7 @@ export async function dispatch (ctx: Ctx, userKey: string, reason: ChangeContext
         }
       } catch (e) {
         status = '5xx';
-        ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: onChange failed: ${errorMessage(e)}`);
+        ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: onChange failed: ${errorDetail(e)}`);
       }
       if (await cacheGet(againKey(userKey)) == null) break;
       current = { reason: 'again' };
@@ -159,7 +159,7 @@ export async function reconcileOne (ctx: Ctx, userKey: string): Promise<void> {
           e.record.acceptHookDone = true;
           dirty = true;
         } catch (err) {
-          ctx.logger.warn(`cmc reconcile ${logKey(userKey)}: onAccepted failed again: ${errorMessage(err)}`);
+          ctx.logger.warn(`cmc reconcile ${logKey(userKey)}: onAccepted failed again: ${errorDetail(err)}`);
         }
       } else if (!e.record.acceptHookDone) {
         e.record.acceptHookDone = true;
