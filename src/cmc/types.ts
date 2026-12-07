@@ -222,6 +222,7 @@ export interface CmcRelationships {
   health (): { scope: CmcScopeHealth; activeRelationships: number | null; inboxLagS: number | null };
   createInvite (p: CreateInviteParams): Promise<CreateInviteResult>;
   get (userKey: string): Promise<CmcRelationship | null>;
+  /** By the back-channel access id, in any of its forms (`<base>` or `<base>:<serial>`). */
   byRelationshipId (id: string): Promise<CmcRelationship | null>;
   /** False when the grant is gone (and tears down); true when live or not known. */
   ensureLive (userKey: string): Promise<boolean>;

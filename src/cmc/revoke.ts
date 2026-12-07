@@ -10,7 +10,7 @@ import { grantState } from '../lib/grantState.ts';
 import { deleteCredentialFromBridgeAccount } from '../methods/user.ts';
 import { cacheDel } from '../lib/cache.ts';
 import {
-  getEntry, listEntries, withLease, hostAllowed, againKey, forgetHook, record, recordError, errorDetail,
+  getEntry, listEntries, withLease, hostAllowed, againKey, forgetHook, record, recordError, errorDetail, accessBase,
   type Ctx, type Entry
 } from './context.ts';
 import { publishStatus } from './status.ts';
@@ -109,13 +109,19 @@ export async function revoke (ctx: Ctx, userKey: string): Promise<void> {
  * a candidate's state could not be told or its teardown did not happen.
  */
 export async function processRevokeNotice (ctx: Ctx, event: any): Promise<'done' | 'retry'> {
-  const notice = cmc.revocationFromEvent(event);
-  if (notice.superseded != null) return 'done';
+  const raw = cmc.revocationFromEvent(event);
+  if (raw.superseded != null) return 'done';
+  // access ids by base on both sides: the notice and the record may name the back-channel in different forms (`<base>:<serial>`)
+  const notice = {
+    ...raw,
+    localAccessId: raw.localAccessId == null ? null : accessBase(raw.localAccessId),
+    revokedAccessIds: raw.revokedAccessIds.map(accessBase)
+  };
   let retry = false;
   for (const entry of await listEntries(ctx)) {
     const r = entry.record;
     const matches = cmc.revocationMatches(notice, {
-      accessId: r.relationshipId,
+      accessId: accessBase(r.relationshipId),
       acceptEventId: r.acceptEventId ?? undefined,
       inviteEventId: r.inviteEventId ?? undefined,
       scopeStreamId: r.scopeStreamId

@@ -3,7 +3,7 @@
  * storage on the credential event, relationship leases and telemetry.
  */
 import boiler from 'dev-boiler';
-import { appDescription, cmc, pryv } from 'hds-lib';
+import { appDescription, cmc, cmcDocuments, pryv } from 'hds-lib';
 import type { StatusClass } from 'hds-observability-js';
 import {
   bridgeConnection as libBridgeConnection, getUserParentStreamId, getActiveUserStreamId, isValidCmcUserKey
@@ -152,6 +152,19 @@ export function resolveProfileEndpoint (raw: unknown, logger: { warn: (msg: stri
 
 export function nowS (ctx: Ctx): number {
   return ctx.now() / 1000;
+}
+
+/**
+ * An access id's base: open-pryv.io 2.0.0-rc.100 names an access updated by `accesses.update` or
+ * `consent/scope-update-cmc` `<base>:<serial>`, so one access reaches us in several forms.
+ */
+export function accessBase (accessId: string): string {
+  return cmcDocuments.relationshipIdOf(accessId);
+}
+
+/** Do two access ids name the same access (its base), whatever serial each carries? */
+export function sameAccess (a: unknown, b: unknown): boolean {
+  return typeof a === 'string' && typeof b === 'string' && a !== '' && b !== '' && accessBase(a) === accessBase(b);
 }
 
 /** Fail closed: no pattern, no accepted host. Canonical endpoints only. */

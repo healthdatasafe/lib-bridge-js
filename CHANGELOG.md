@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-07
+
+### Changed
+
+- **hds-lib 2.119.0** (`@pryv/cmc` 3.28.0, `@pryv/delegation` 3.24.0): `revocationMatches` matches an updated access
+  (open-pryv.io rc.100).
+
+### Fixed
+
+- **CMC back-channel ids compared by base** (2026-12-07). open-pryv.io 2.0.0-rc.100 names an access updated by
+  `accesses.update` or `consent/scope-update-cmc` `<base>:<serial>`, so the stored `relationshipId` and the id an arrival,
+  an invite or a notice carries can differ for the same access. Compared by base (hds-lib `cmcDocuments.relationshipIdOf`;
+  `sameAccess` / `accessBase` in `cmc/context.ts`): the accept's invite cross-check (no false `unknown_invite`), the
+  re-accept test (the same relationship is swapped, never torn down with `onRevoked`), the refusal guard (a refused accept
+  never revokes a live relationship named in another form), `byRelationshipId` (either form), and the revoke-notice match
+  (the notice's ids and the record's reduced to their base before `cmc.revocationMatches`, whatever the @pryv/cmc version).
+
+### Tests
+
+- [CMAS1-4]: serial-bearing back-channel ids on the invite cross-check, the refusal guard, the re-accept and revoke notices.
+
 ## [0.26.0] - 2026-12-04
 
 ### Added
