@@ -436,6 +436,79 @@ describe('[CMC] CMC relationship module', function () {
     assert.equal(bridge.ofType('credentials/pryv-api-endpoint').length, 1);
   });
 
+  // ---- access ids with a serial (open-pryv.io 2.0.0-rc.100: `<base>:<serial>` after an update) ---- //
+
+  describe('[CMAS] back-channel ids compared by base', function () {
+    it('[CMAS1] an invite stamped with the base is matched by an arrival carrying a serial; byRelationshipId takes either form', async () => {
+      const p = person('alice');
+      const inv = await invite('alice', 'bc-s');
+      arrive({ endpoint: p.endpoint, bc: 'bc-s:2', inviteEventId: inv, username: 'alice', time: 5000 });
+      await t.inboxTick();
+      assert.ok(await getCredentialEvent(KEY('alice')) != null, 'not refused as unknown_invite');
+      assert.equal(revokesSent().length, 0);
+      for (const id of ['bc-s', 'bc-s:2', 'bc-s:7']) assert.equal((await cmcRel.byRelationshipId(id))?.userKey, KEY('alice'), id);
+      assert.equal(await cmcRel.byRelationshipId('bc-other:2'), null);
+    });
+
+    it('[CMAS2] a refused accept carrying a serial of a live record\'s back-channel revokes nothing', async () => {
+      const c = await connect('alice', 5000, 't1', 'bc-s');
+      await t.inboxTick();
+      const inv = await invite('zoe', 'bc-s:2');
+      const p2 = person('alice', 't2');
+      arrive({ endpoint: p2.endpoint, bc: 'bc-s:2', inviteEventId: inv, username: 'alice', time: 5100 });
+      // and the other way round: a record stored with a serial, a refusal naming the base
+      const d = await connect('bob', 5200, 't1', 'bc-t:3');
+      await t.inboxTick();
+      const inv2 = await invite('zoe', 'bc-t');
+      const p3 = person('bob', 't2');
+      arrive({ endpoint: p3.endpoint, bc: 'bc-t', inviteEventId: inv2, username: 'bob', time: 5300 });
+      await t.inboxTick();
+      assert.equal(revokesSent().length, 0, 'the live relationships are not revoked');
+      assert.equal(alertsSent().length, 0);
+      assert.equal((await getCredentialEvent(KEY('alice')))!.apiEndpoint, c.endpoint);
+      assert.equal((await getCredentialEvent(KEY('bob')))!.apiEndpoint, d.endpoint);
+    });
+
+    it('[CMAS3] a re-accept with a serial is the same relationship: swapped, never torn down, even with the old grant gone', async () => {
+      const a1 = await connect('alice', 5000, 't1', 'bc-s');
+      await t.inboxTick();
+      a1.grant.state = 'gone';
+      const p2 = person('alice', 't2');
+      const inv2 = await invite('alice', 'bc-s:2');
+      const a2 = arrive({ endpoint: p2.endpoint, bc: 'bc-s:2', inviteEventId: inv2, username: 'alice', time: 5300 });
+      await t.inboxTick();
+      const cred = (await getCredentialEvent(KEY('alice')))!;
+      assert.equal(cred.apiEndpoint, p2.endpoint);
+      assert.equal((cred.clientData.hdsCmc as any).generation, a2.id);
+      assert.equal(calls.revoked.length, 0, 'no onRevoked');
+      assert.deepEqual(calls.accepted.map(c => c.replaced), [false, true]);
+      assert.equal(revokesSent().length, 0);
+    });
+
+    it('[CMAS4] a revoke notice matches the record whatever serial either side carries', async () => {
+      const a = await connect('alice', 5000, 't1', 'bc-s');
+      const b = await connect('bob', 5001, 't1', 'bc-t:2');
+      await t.inboxTick();
+      a.grant.state = 'gone';
+      b.grant.state = 'gone';
+      bridge.add({ time: 5100, streamIds: [':_cmc:inbox'], type: REVOKE, content: { backChannelAccessId: 'bc-s:3', scopeStreamId: SCOPE } });
+      bridge.add({ time: 5101, streamIds: [':_cmc:inbox'], type: REVOKE, content: { revokedAccessIds: ['bc-t'], scopeStreamId: SCOPE } });
+      clock += 200_000;
+      await t.inboxTick();
+      assert.equal(await getCredentialEvent(KEY('alice')), null);
+      assert.equal(await getCredentialEvent(KEY('bob')), null);
+      assert.deepEqual(calls.revoked.map(r => r.userKey).sort(), [KEY('alice'), KEY('bob')]);
+      // another relationship's id with a serial never matches
+      const c = await connect('carol', 5200, 't1', 'bc-u');
+      await t.inboxTick();
+      c.grant.state = 'gone';
+      bridge.add({ time: 5300, streamIds: [':_cmc:inbox'], type: REVOKE, content: { backChannelAccessId: 'bc-uu:2', scopeStreamId: SCOPE } });
+      clock += 200_000;
+      await t.inboxTick();
+      assert.ok(await getCredentialEvent(KEY('carol')) != null, 'not this relationship');
+    });
+  });
+
   // ---- inbox cursor ---- //
 
   it('[CMIC] cursor lag, ascending pages, overlap dedup, persisted state', async () => {

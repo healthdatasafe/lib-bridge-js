@@ -11,7 +11,7 @@ import { cmc } from 'hds-lib';
 import { readAccessInfo } from '../lib/grantState.ts';
 import { isValidCmcUserKey } from '../lib/bridgeAccount.ts';
 import {
-  getEntry, saveEntry, listEntries, withLease, hostAllowed, forgetHook, record, recordError, logDetail, errorDetail,
+  getEntry, saveEntry, listEntries, withLease, hostAllowed, forgetHook, record, recordError, logDetail, errorDetail, sameAccess,
   type Ctx, type Entry
 } from './context.ts';
 import { teardownLocked } from './revoke.ts';
@@ -80,7 +80,7 @@ async function verify (ctx: Ctx, event: any): Promise<Verified | 'skip' | 'retry
   if (err != null) return 'retry';
   const trigger = got[0].event;
   if (trigger?.type !== 'consent/request-cmc' || !(trigger.streamIds ?? []).includes(ctx.o.scopeStreamId)) return { refused: 'unknown_invite' };
-  if (trigger.content?.backChannelAccessId !== relationshipId) return { refused: 'unknown_invite' };
+  if (!sameAccess(trigger.content?.backChannelAccessId, relationshipId)) return { refused: 'unknown_invite' };
   const expected = expectedUsernameOf(trigger);
   if (expected != null && expected !== username) return { refused: 'wrong_person' };
 
@@ -125,7 +125,7 @@ async function store (ctx: Ctx, userKey: string, event: any, v: Verified): Promi
   if (existing?.record.generation === event.id) return 'done';
   if (existing != null && existing.record.acceptedAt > acceptedAt) return 'skip'; // never older over newer
 
-  if (existing != null && existing.record.relationshipId !== v.relationshipId) {
+  if (existing != null && !sameAccess(existing.record.relationshipId, v.relationshipId)) {
     // A stale record of an ended relationship meets a new one: end the old one first.
     const st = await readAccessInfo(ctx.connectionFor(existing.apiEndpoint));
     if (st.state === 'unknown') return 'retry';
@@ -193,7 +193,8 @@ async function refuse (ctx: Ctx, event: any, reason: RefusalReason, started: num
   const relationshipId = c.backChannelAccessId;
   ctx.logger.warn(`cmc accept: arrival ${event?.id} refused (${reason}), relationship ${relationshipId}`);
   if (typeof relationshipId !== 'string' || relationshipId === '') return { refused: reason };
-  if ((await listEntries(ctx)).some(e => e.record.relationshipId === relationshipId)) return { refused: reason };
+  // by base: the arrival may carry the back-channel in another form than the record (`<base>:<serial>`)
+  if ((await listEntries(ctx)).some(e => sameAccess(e.record.relationshipId, relationshipId))) return { refused: reason };
   const from = c.from;
   if (typeof from?.username === 'string' && typeof from?.host === 'string') {
     try {

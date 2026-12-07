@@ -9,7 +9,7 @@
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
-import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, type Ctx, type Entry } from './context.ts';
+import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, sameAccess, type Ctx, type Entry } from './context.ts';
 import { inboxTick } from './inbox.ts';
 import { scopeTick, widen, replace, requestDataSet, openRequest } from './scope.ts';
 import { ensureLive, firstConnectAllowed, reportAccessError, revoke } from './revoke.ts';
@@ -162,7 +162,7 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
 
     async byRelationshipId (id) {
       const ctx = await getCtx();
-      const entry = (await listEntries(ctx)).find(e => e.record.relationshipId === id);
+      const entry = (await listEntries(ctx)).find(e => sameAccess(e.record.relationshipId, id));
       return entry == null ? null : ctx.rel(entry);
     },
 
