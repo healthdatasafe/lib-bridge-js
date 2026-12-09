@@ -1,7 +1,7 @@
 /**
  * The inbox monitor (`cmc:inbox:monitor`, default off): instead of reading the inbox every `intervalS`, the scheduler
- * worker subscribes to changes on the bridge account's inbox (`pryv.Monitor` over socket.io) and runs the same inbox
- * loop (`inboxTick`) when one comes. The loop reads `lagS` behind now (inbox.ts), so a change is run once it is `lagS`
+ * worker watches the bridge account's inbox (`pryv.Monitor`, woken over socket.io) and runs the same inbox loop
+ * (`inboxTick`) when an inbox event comes. The loop reads `lagS` behind now (inbox.ts), so a change is run once it is `lagS`
  * old, after `debounceMs`: a burst is one run. The poll stays as a safety net, every `fallbackS` while subscribed and
  * every `intervalS` while not. A monitor that cannot open, or that its transport gave up, is opened again after
  * `retryS`, doubling up to `RETRY_MAX_MS`.
@@ -18,69 +18,181 @@ function reasonOf (r: unknown): string {
   return typeof r === 'string' && /^[a-z ]{1,40}$/.test(r) ? r : 'unknown';
 }
 
+export interface PryvInboxMonitorOptions {
+  /** How long `open()` (and a reconnection) waits for the core to answer on the socket (default 15 000 ms). */
+  answerTimeoutMs?: number;
+  /** Tests: the connection the monitor opens on the bridge's apiEndpoint (default `new pryv.Connection(apiEndpoint)`). */
+  connection?: (apiEndpoint: string) => any;
+}
+
+const ANSWER_TIMEOUT_MS = 15_000;
+/** Without the core's time, the first read starts this much earlier than the bridge's clock says. */
+export const CLOCK_MARGIN_S = 60;
+
 /**
- * The default monitor: `pryv.Monitor` (hds-lib's `pryv`, patched with `@pryv/monitor` and `@pryv/socket.io`) with its
- * socket.io update method, on a connection of its own to the bridge account, so closing it closes no other socket.
+ * `modifiedSince` (the bridge's clock) on the core's clock: events' `modified` is the core's time, so a bridge clock ahead
+ * of the core's would leave out the inbox events of the first seconds after the opening. `pryv.Connection` keeps the
+ * offset from each answer's `meta.serverTime` (`deltaTime`); one `access-info` read gives it. Without it (no `meta`), the
+ * bridge's clock less `CLOCK_MARGIN_S`: an event read twice only makes one more inbox run, which reads from its cursor.
  */
-export const pryvInboxMonitor: InboxMonitorFactory = (bridge, scope, on) => {
+async function coreModifiedSince (connection: any, bridgeS: number): Promise<number> {
+  try {
+    await connection.get('access-info');
+    const delta = connection.deltaTime;
+    if (typeof delta === 'number' && Number.isFinite(delta)) return bridgeS + delta;
+  } catch (err) {
+    // the core cannot be read: open() fails with why (only an answer without `meta` falls back)
+    if (!/meta/i.test((err as Error)?.message ?? '')) throw err;
+  }
+  return bridgeS - CLOCK_MARGIN_S;
+}
+
+/**
+ * The default monitor: `pryv.Monitor` (hds-lib's `pryv`, patched with `@pryv/monitor` and `@pryv/socket.io`) reading the
+ * inbox, woken by the core's coarse `eventsChanged` on a socket.io connection of its own to the bridge account (closing it
+ * closes no other socket).
+ *
+ * Not a scoped subscription (`@pryv/monitor`'s Socket update method, `subscribe` + `notificationsChanged`), on purpose:
+ * the core sends a scoped notification only for an event written through its API (events.ts `notify`), and an accept
+ * never reaches the inbox that way. The person's core posts it on the capability's responses
+ * stream (`:_cmc:_internal:responses:<capId>`, outside the scope); the bridge's core then writes the inbox copy itself
+ * (open-pryv.io `handleIncomingAccept`, `mall.events.create`), with no notification, and the stamps that follow
+ * (`notifyEventChanged`) send the coarse signal only, which a connection holding a scope never receives (Manager.ts
+ * `emitCoarse`). A scoped monitor stayed `connected` and was never woken by an accept. The coarse signal comes for every
+ * events change of the account, the dispatch's `completed` stamp after the inbox copy included; each one reads the inbox
+ * from where the last read left off (`modifiedSince`), so only inbox events are reported.
+ */
+export function createPryvInboxMonitor (opts: PryvInboxMonitorOptions = {}): InboxMonitorFactory {
+  const answerTimeoutMs = opts.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
   const P = pryv as any;
-  const apiEndpoint = (bridge as { apiEndpoint?: unknown }).apiEndpoint;
-  let monitor: any = null;
-  let socket: any = null;
-  let opened = false;
-  let closed = false;
-  const onDisconnect = (reason: unknown): void => {
-    if (closed) return;
-    const r = reasonOf(reason);
-    // closed by the server: socket.io-client does not reconnect on its own
-    if (r === 'io server disconnect') on.failed(new Error('socket.io: closed by the server'));
-    else on.disconnected(r);
-  };
-  const onReconnect = (): void => { if (!closed) on.reconnected(); };
-  const stopMonitor = (): void => {
-    try { monitor?.stop(); } catch { /* still starting: open() stops it once start() returns */ }
-  };
-  return {
-    async open () {
-      if (typeof apiEndpoint !== 'string') throw new Error('cmc inbox monitor: the bridge connection has no apiEndpoint');
-      const connection = new P.Connection(apiEndpoint);
-      monitor = new P.Monitor(connection, { ...scope });
-      let lastError: unknown = null;
-      monitor.on('event', (e: { id?: string, time?: number }) => { if (!closed) on.change(e); });
-      monitor.on('error', (e: unknown) => {
-        if (closed) return;
-        // before open() resolves, its rejection says what failed
-        if (!opened) { lastError = e; return; }
-        // the transport gave up: the socket update method dropped its socket and nothing will reopen it
-        if (socket != null && socket._io == null) on.failed(e);
-        else on.error(e);
+  const newConnection = opts.connection ?? ((apiEndpoint: string) => new P.Connection(apiEndpoint));
+  return (bridge, scope, on) => {
+    const apiEndpoint = (bridge as { apiEndpoint?: unknown }).apiEndpoint;
+    let monitor: any = null;
+    let socket: any = null;
+    let opened = false;
+    let closed = false;
+    /** Ends the answer waits still on (close()). */
+    const aborts = new Set<(err: Error) => void>();
+
+    /**
+     * Resolves once the core answers a call on this socket: it then holds the connection, and its account's
+     * notifications reach it (the core sets a connection up after socket.io's `connect`, and drops a call that comes
+     * before; the call is sent again until one is answered). `getSubscriptions` is answered by every core: by the
+     * scoped-subscription protocol, or as an unknown method by an older one.
+     */
+    const answered = (): Promise<void> => {
+      let resend: NodeJS.Timeout | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      let abort: ((err: Error) => void) | undefined;
+      return new Promise<void>((resolve, reject) => {
+        abort = reject;
+        aborts.add(abort);
+        const ask = (): void => {
+          try { socket.getSubscriptions().then(() => resolve(), () => resolve()); } catch (err) { reject(err); }
+        };
+        ask();
+        resend = setInterval(ask, Math.max(1, Math.min(1000, Math.floor(answerTimeoutMs / 3))));
+        resend.unref();
+        timer = setTimeout(() => reject(new Error(`socket.io: no answer from the core within ${answerTimeoutMs} ms`)), answerTimeoutMs);
+        timer.unref();
+      }).finally(() => {
+        clearInterval(resend);
+        clearTimeout(timer);
+        if (abort != null) aborts.delete(abort);
       });
-      // Added before start(), so start() waits for the subscription. With an `error` listener, a failed opening does not
-      // fail start(): it is emitted, and the update method has no socket.
-      const updater = new P.Monitor.UpdateMethod.Socket();
-      monitor.addUpdateMethod(updater);
-      await monitor.start();
-      if (closed) { stopMonitor(); return; }
-      if (updater.socket == null) {
-        stopMonitor();
-        throw lastError ?? new Error('socket.io: not subscribed');
-      }
-      socket = connection.socket;
-      socket.on('disconnect', onDisconnect);
-      socket.on('reconnect', onReconnect);
-      opened = true;
-    },
-    close () {
+    };
+    /** Read what changed in the inbox since the last read (its failure goes to the monitor's `error`). */
+    const read = (): void => {
+      if (!closed) monitor.updateEvents().catch(() => { /* stopped meanwhile */ });
+    };
+    const onEventsChanged = (): void => { read(); };
+    const onDisconnect = (reason: unknown): void => {
       if (closed) return;
-      closed = true;
-      if (socket != null) {
-        socket.removeListener('disconnect', onDisconnect);
-        socket.removeListener('reconnect', onReconnect);
+      const r = reasonOf(reason);
+      // closed by the server: socket.io-client does not reconnect on its own
+      if (r === 'io server disconnect') on.failed(new Error('socket.io: closed by the server'));
+      else on.disconnected(r);
+    };
+    // socket.io-client reconnected: connected once the core answers; nothing was notified meanwhile, so read the inbox
+    const onReconnect = (): void => {
+      if (closed) return;
+      answered().then(() => {
+        if (closed) return;
+        on.reconnected();
+        read();
+      }, (err: unknown) => { if (!closed) on.failed(err); });
+    };
+    const onSocketError = (err: unknown): void => {
+      if (closed) return;
+      // the transport gave up (`@pryv/socket.io` dropped its socket.io-client socket): nothing will reopen it
+      if (socket._io == null) on.failed(err);
+      else on.error(err);
+    };
+    const SOCKET_LISTENERS: Array<[string, (...a: any[]) => void]> = [
+      ['eventsChanged', onEventsChanged], ['disconnect', onDisconnect], ['reconnect', onReconnect], ['error', onSocketError]
+    ];
+    const closeSocket = (): void => {
+      if (socket == null) return;
+      for (const [name, fn] of SOCKET_LISTENERS) socket.removeListener(name, fn);
+      try { socket.close(); } catch { /* already closed */ }
+      socket = null;
+    };
+    const stopMonitor = (): void => {
+      try { monitor?.stop(); } catch { /* still starting: open() stops it once start() returns */ }
+    };
+
+    return {
+      async open () {
+        if (typeof apiEndpoint !== 'string') throw new Error('cmc inbox monitor: the bridge connection has no apiEndpoint');
+        const connection = newConnection(apiEndpoint);
+        const modifiedSince = await coreModifiedSince(connection, scope.modifiedSince);
+        if (closed) return;
+        monitor = new P.Monitor(connection, { ...scope, modifiedSince });
+        let lastError: unknown = null;
+        monitor.on('event', (e: { id?: string, time?: number }) => { if (!closed) on.change(e); });
+        monitor.on('error', (e: unknown) => {
+          if (closed) return;
+          // before open() resolves, its rejection says what failed
+          if (!opened) { lastError ??= e; return; }
+          on.error(e);
+        });
+        try {
+          // the first read (streams, then the inbox since `modifiedSince`); no update method: the socket is ours
+          await monitor.start();
+          if (closed) return;
+          if (lastError != null) throw lastError;
+          const s = await connection.socket.open();
+          if (closed) { try { s.close(); } catch { /* already closed */ } return; }
+          socket = s;
+          for (const [name, fn] of SOCKET_LISTENERS) socket.on(name, fn);
+          await answered();
+          if (closed) return;
+          // a change between the first read and now was notified to nobody: read it
+          await monitor.updateEvents();
+          if (closed) return;
+          if (lastError != null) throw lastError;
+          opened = true;
+        } catch (err) {
+          closeSocket();
+          stopMonitor();
+          throw err;
+        } finally {
+          if (closed) { closeSocket(); stopMonitor(); }
+        }
+      },
+      close () {
+        if (closed) return;
+        closed = true;
+        for (const abort of [...aborts]) abort(new Error('cmc inbox monitor: closed'));
+        closeSocket();
+        stopMonitor();
       }
-      stopMonitor();
-    }
+    };
   };
-};
+}
+
+export const pryvInboxMonitor: InboxMonitorFactory = createPryvInboxMonitor();
 
 export type InboxWatchState = 'connected' | 'disconnected';
 

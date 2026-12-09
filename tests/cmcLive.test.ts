@@ -9,7 +9,8 @@ import { _initForTests } from '../src/lib/bridgeAccount.ts';
 import { getCredentialEvent } from '../src/methods/user.ts';
 import { setTelemetryHolderForTests } from '../src/lib/observability.ts';
 import { createCmcRelationships, _testInternals } from '../src/cmc/index.ts';
-import type { CmcHooks, CmcRelationships } from '../src/cmc/types.ts';
+import { pryvInboxMonitor } from '../src/cmc/inboxMonitor.ts';
+import type { CmcHooks, CmcRelationships, InboxMonitor } from '../src/cmc/types.ts';
 import { bridgeIsConfigured } from './helpers/testServer.ts';
 
 /**
@@ -118,6 +119,13 @@ describe('[LCM] CMC relationship module, live core', function () {
   const calls = { accepted: [] as any[], revoked: [] as any[], change: [] as any[], answer: [] as any[] };
   let aliceKey: string;
   let aliceGrantAccessId: string;
+  /**
+   * The inbox monitor on the bridge account (`pryvInboxMonitor`), and for comparison `@pryv/monitor`'s scoped
+   * subscription (what 0.29.0 to 0.31.0 opened): the inbox events each was woken for.
+   */
+  let inboxMonitor: InboxMonitor | null = null;
+  let scopedMonitor: any = null;
+  const woken = { monitor: [] as any[], scoped: [] as any[] };
 
   before(async function () {
     initBoiler(`bridge-cmc-live:${process.pid}`);
@@ -142,6 +150,19 @@ describe('[LCM] CMC relationship module, live core', function () {
     });
     bridge = new pryv.Connection(access.access.apiEndpoint);
     restore = _initForTests(bridge, MAIN);
+
+    const monitorScope = { streams: [':_cmc:inbox'], types: [ACCEPT, REVOKE], modifiedSince: Date.now() / 1000 - 60 };
+    const ignore = () => {};
+    inboxMonitor = pryvInboxMonitor(bridge as any, monitorScope, {
+      change: (e) => { woken.monitor.push(e); }, disconnected: ignore, reconnected: ignore, failed: ignore, error: ignore
+    });
+    await inboxMonitor.open();
+    const P = pryv as any;
+    scopedMonitor = new P.Monitor(new P.Connection(bridge.apiEndpoint), { ...monitorScope });
+    scopedMonitor.on('event', (e: any) => { woken.scoped.push(e); });
+    scopedMonitor.on('error', ignore);
+    scopedMonitor.addUpdateMethod(new P.Monitor.UpdateMethod.Socket());
+    await scopedMonitor.start();
 
     alice = await newPerson(service, appId);
     bob = await newPerson(service, appId);
@@ -173,6 +194,8 @@ describe('[LCM] CMC relationship module, live core', function () {
   });
 
   after(async () => {
+    inboxMonitor?.close();
+    try { scopedMonitor?.stop(); } catch { /* not started */ }
     if (cmcRel != null) await cmcRel.stop();
     (await getConfig()).set('cmc:enabled', false);
     setTelemetryHolderForTests(null);
@@ -199,12 +222,18 @@ describe('[LCM] CMC relationship module, live core', function () {
     return (res.accesses as any[]).some(a => a.id === id);
   }
 
-  it('[LCMA] invite → the person accepts → the inbox tick stores credential + record → onAccepted', async () => {
+  it('[LCMA] invite → the person accepts → the inbox tick stores credential + record → onAccepted', async function () {
     const inv = await cmcRel.createInvite({ expectedUsername: alice.username });
     assert.ok(inv.patientUrl.startsWith('https://demo-app.datasafe.dev/?action=invite&capabilityUrl='));
     const accepted = await personAccept(alice, inv.capabilityUrl);
     aliceGrantAccessId = accepted.dataGrantAccessId;
     assert.ok(typeof aliceGrantAccessId === 'string');
+
+    // the inbox monitor is woken by the accept, whose inbox copy the core writes itself
+    const isAliceAccept = (e: any) => e.type === ACCEPT && e.content?.from?.username === alice.username;
+    const seenId: string = await until('the inbox monitor woken by the accept', async () => woken.monitor.find(isAliceAccept)?.id, 30_000);
+    await sleep(3000);
+    this.test!.title += ` [scoped subscription woken by the accept within 3 s of the monitor: ${woken.scoped.some(isAliceAccept)}]`;
 
     // [V] the core's stamp on the invite trigger keeps requesterMeta.hdsExpectedUsername
     const trigger = (await api(bridge, 'events.getOne', { id: inv.inviteEventId })).event;
@@ -214,6 +243,7 @@ describe('[LCM] CMC relationship module, live core', function () {
 
     await until('onAccepted', async () => { await t.inboxTick(); return calls.accepted.length > 0; });
     const arrival = (await arrivals(ACCEPT, alice.username))[0];
+    assert.equal(seenId, arrival.id, 'the monitor reported the inbox copy');
     aliceKey = cmc.counterpartySlug({ username: alice.username, host: arrival.content.from.host });
     assert.deepEqual(calls.accepted, [{ userKey: aliceKey, generation: arrival.id, replaced: false }]);
 
@@ -372,7 +402,11 @@ describe('[LCM] CMC relationship module, live core', function () {
     const accesses = (await api(alice.conn, 'accesses.get', {})).accesses as any[];
     const counterparty = accesses.filter(a => a.clientData?.cmc?.role === 'counterparty');
     assert.equal(counterparty.length, 1, 'alice holds one relationship');
+    const revokesBefore = woken.monitor.filter(e => e.type === REVOKE).length;
     await cmc.revokeAcceptance(alice.conn as any, { scopeStreamId: PERSON_SCOPE, accessId: counterparty[0].id, reason: { en: 'cmc live test' } });
+    // the inbox monitor is woken by the revoke notice too
+    await until('the inbox monitor woken by the revoke', async () =>
+      woken.monitor.filter(e => e.type === REVOKE).length > revokesBefore, 30_000);
 
     await until('onRevoked', async () => { await t.inboxTick(); return calls.revoked.length > 0; });
     const record = calls.revoked[0];
