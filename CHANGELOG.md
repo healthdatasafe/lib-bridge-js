@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-09
+
 ### Added
 
 - **`cmc:reconcile:startS` (option `reconcile.startS`, default 10): a reconciliation soon after start** (B-2026-12-09-4).
-  On the scheduler worker, the first reconciliation runs `startS` after `start()`, spread over `min(intervalS, 60 s)`
-  instead of the period, then every `intervalS` as before. With webhooks on (`intervalS` 900), a relationship's missing or
+  On the scheduler worker, the first reconciliation runs `startS` after `start()`, spread over 60 s (or 250 ms per
+  relationship when that is longer, at most `intervalS`: never more than 4 polls a second) instead of the period, then
+  every `intervalS` as before. With webhooks on (`intervalS` 900), a relationship's missing or
   inactive webhook and its first poll came 15 to 30 min after a restart; now within about a minute. Negative: no start
   pass (the old behaviour). Every bridge on the module gets it by default: one extra reconciliation per start.
 - `cmc_webhook_moved` in `CMC_ERROR_CODES`.
@@ -18,20 +21,29 @@
   `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `ENOTFOUND`, `EHOSTUNREACH`, `ENETUNREACH`, `UND_ERR_CONNECT_TIMEOUT`,
   `UND_ERR_SOCKET`), or a superagent error with that code, so a core outage logs one short warning a minute
   (`connection refused`) instead of a `fetch failed` line per relationship and tick.
+- `errorMessage()` (health fields) also takes the code from an `AggregateError` cause's first error: "fetch failed
+  (ECONNREFUSED)" instead of a bare "fetch failed".
 - **A webhook follows `publicBaseUrl`** (B-2026-12-09-5). Reconciliation compared only the stored webhook's existence and
   state, so after a change of public URL every hook kept calling the old host. It now compares the hook's URL with the
   configured one; on a mismatch it creates a new webhook, saves the record, then deletes the old one (the core lets
   `webhooks.update` change `state` and `scopes` only). A failed creation keeps the old one for the next poll.
 - **No orphan webhook when the record save fails** (B-2026-12-09-6). A webhook created at accept or by reconciliation,
   whose relationship record then failed to save, stayed on her account with no record holding it (and reconciliation
-  made one more on each try). The new webhook is now deleted (best effort, one warning if that fails too) and the error
-  thrown as before: the arrival or the poll is retried.
+  made one more on each try). The new webhook is now deleted (best effort, one warning if that fails too). At accept
+  the relationship goes on (`onAccepted` runs, reconciliation makes the webhook); at reconciliation the poll throws and
+  is retried.
+- **Stray webhooks are swept before a creation.** A creation whose answer was lost, a failed delete or a save that threw
+  after writing could still leave a webhook no record holds, and the core allows 10 per access, after which creation is
+  refused for good. Before creating one, reconciliation lists the grant's webhooks (`webhooks.get`, the grant's own only)
+  and deletes every one the record does not hold. A poll that creates nothing lists nothing. The module therefore owns
+  every webhook of the data grant: a bridge must not create its own with it.
 
 ### Tests
 
 - [CMWG] moved webhook (failed creation keeps the old one; then new URL, old deleted, left alone once right); [CMWH] a
   failed save after `webhooks.create` leaves no webhook, at accept and at reconciliation; [CMWI] start pass made the
-  missing webhook and the first poll, none with `startS` negative. The fake grant answers `webhooks.delete`.
+  missing webhook and the first poll, none with `startS` negative; [CMWJ] strays swept before a creation only. The fake
+  grant answers `webhooks.get` and `webhooks.delete`.
 
 ## [0.29.0] - 2026-12-09
 

@@ -245,6 +245,8 @@ sending) unless the new set names them: a scope update replaces the whole grant,
   `POST /cmc/hook/:hookId`. The core refuses private hosts, so **local development runs poll-only** (webhooks off):
   reconciliation polls every `cmc:reconcile:intervalS`. Reconciliation keeps each webhook at the configured
   `publicBaseUrl`: after a change of URL it creates a new one and deletes the old one (the core cannot change a URL).
+  The module owns every webhook of the data grant: before creating one it deletes the grant's others, so a bridge must
+  not create its own webhooks with the grant.
 - **Never an apiEndpoint in logs or telemetry**: the module logs user keys and relationship ids only, records
   telemetry through the closed sets `CMC_METHOD_IDS` / `CMC_ERROR_CODES`, and `connection()` is the only way to the
   grant. Keep it so in hooks.
@@ -273,7 +275,7 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:inbox:monitor:retryS` | `inbox.monitor.retryS` | `30` | first wait before opening again a monitor that could not open or was lost; doubles up to 600 |
 | `cmc:scope:pollIntervalS` | `scope.pollIntervalS` | `60` | scope-answer poll interval |
 | `cmc:reconcile:intervalS` | `reconcile.intervalS` | `900` | reconciliation interval |
-| `cmc:reconcile:startS` | `reconcile.startS` | `10` | the first reconciliation runs this long after `start()` (scheduler worker), spread over at most 60 s, so a missing or inactive webhook and the first poll do not wait a whole `intervalS`. Negative: none before `intervalS` |
+| `cmc:reconcile:startS` | `reconcile.startS` | `10` | the first reconciliation runs this long after `start()` (scheduler worker), spread over 60 s (250 ms per relationship when longer, at most `intervalS`), so a missing or inactive webhook and the first poll do not wait a whole `intervalS`. Negative: none before `intervalS` |
 | `cmc:reconcile:grantCheckS` | `reconcile.grantCheckS` | `300` | a poll checks the grant on access-info at most this often, unless the record or its access changed (`0`: every poll). A revocation with no inbox notice and no access error is seen within `grantCheckS` + `intervalS` |
 | `cmc:leaseTtlMs` | `leaseTtlMs` | `60000` | relationship lease TTL |
 | `cmc:webhooks:enabled` | `webhooks.enabled` | `false` | webhooks on (needs a public `publicBaseUrl`) |

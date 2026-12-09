@@ -1475,6 +1475,7 @@ describe('[CMC] CMC relationship module', function () {
       await t.inboxTick();
       assert.equal(a.grant.webhooks.size, 0, 'no webhook left that no record holds');
       assert.equal((await cmcRel.get(KEY('alice')))!.record.webhook, null);
+      assert.equal(calls.accepted.length, 1, 'onAccepted still runs at accept');
       await assert.rejects(() => t.reconcileOne(KEY('alice')));
       assert.equal(a.grant.webhooks.size, 0, 'reconciliation: the same');
       assert.equal((await cmcRel.get(KEY('alice')))!.record.webhook, null);
@@ -1490,7 +1491,9 @@ describe('[CMC] CMC relationship module', function () {
       a.grant.webhooks.clear();
       await cmcRel.stop();
       calls.change.length = 0;
+      assert.equal((await t.ctx()).o.reconcileStartMs, 10_000, 'default 10 s');
       make({ webhooks: { enabled: true, publicBaseUrl: 'https://bridge.datasafe.test' }, isScheduler: () => true, reconcile: { startS: -1 } });
+      assert.equal((await t.ctx()).o.reconcileStartMs, null);
       await cmcRel.start(express());
       await new Promise(resolve => setTimeout(resolve, 30));
       assert.equal(a.grant.webhooks.size, 0, 'startS < 0: nothing before intervalS');
@@ -1501,6 +1504,19 @@ describe('[CMC] CMC relationship module', function () {
       for (let i = 0; i < 100 && calls.change.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
       assert.equal(a.grant.webhooks.size, 1, 'the missing webhook is made at start');
       assert.deepEqual(calls.change.map(c => [c.userKey, c.reason]), [[KEY('alice'), 'poll']]);
+    });
+
+    it('[CMWJ] before a creation, the grant\'s webhooks no record holds are deleted (lost reply, failed delete; the core caps them at 10)', async () => {
+      const a = await connect('alice');
+      await t.inboxTick();
+      const first = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      a.grant.webhooks.set('stray', { id: 'stray', url: `https://bridge.datasafe.test/cmc/hook/${'c'.repeat(32)}`, scopes: {}, state: 'active' });
+      await t.reconcileOne(KEY('alice'));
+      assert.ok(a.grant.webhooks.has('stray'), 'no creation, no sweep: a poll costs no list');
+      a.grant.webhooks.delete(first.id);
+      await t.reconcileOne(KEY('alice'));
+      const second = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      assert.deepEqual([...a.grant.webhooks.keys()], [second.id], 'the stray is gone, the new one only');
     });
   });
 });

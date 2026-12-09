@@ -168,8 +168,14 @@ async function store (ctx: Ctx, userKey: string, event: any, v: Verified): Promi
   // connected at the arrival's time: a replay cannot revive a disconnected status
   await publishStatus(ctx, entry, { kind: 'connected', at: acceptedAt });
   await createWebhook(ctx, entry);
-  // a failed save deletes the new webhook (no orphan on her account) and throws: the arrival is retried
-  if (entry.record.webhook != null) await saveWithWebhook(ctx, entry, null);
+  if (entry.record.webhook != null) {
+    try {
+      await saveWithWebhook(ctx, entry, null);
+    } catch (e) {
+      // the new webhook is deleted (no orphan on her account); reconciliation makes it again, onAccepted still runs now
+      ctx.logger.warn(`cmc accept ${logKey(userKey)}: saving the webhook failed, reconciliation retries: ${logDetail(e)}`);
+    }
+  }
 
   if (ctx.hooks.onAccepted != null) {
     try {

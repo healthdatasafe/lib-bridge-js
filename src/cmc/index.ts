@@ -25,8 +25,13 @@ import { logKey } from './logKey.ts';
 const { getConfig } = boiler;
 
 const SCOPE_PROBE_MS = 60_000;
-/** The reconciliation at start is spread over at most this (the period when shorter). */
+/**
+ * The reconciliation at start is spread over this, or `RECONCILE_START_STEP_MS` per relationship when longer, never over
+ * more than the period: at most 4 polls a second (each with a grant check and `onChange`, the grant checks being
+ * forgotten by a restart).
+ */
 export const RECONCILE_START_SPREAD_MS = 60_000;
+export const RECONCILE_START_STEP_MS = 250;
 
 function deepFreeze<T> (o: T): T {
   if (o != null && typeof o === 'object') {
@@ -100,13 +105,16 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
   };
 
   /**
-   * Each relationship at its own offset, spread over `spreadMs` (the period). The listed entry is handed on:
-   * `reconcileOne` reads no record before its dispatch (B-2026-12-07-4).
+   * Each relationship at its own offset, spread over the period (`atStart`: see `RECONCILE_START_SPREAD_MS`). The listed
+   * entry is handed on: `reconcileOne` reads no record before its dispatch (B-2026-12-07-4).
    */
-  const reconcileTick = async (spreadMs?: number): Promise<void> => {
+  const reconcileTick = async (atStart = false): Promise<void> => {
     const ctx = await getCtx();
     const entries = await listEntries(ctx);
-    const step = entries.length > 0 ? (spreadMs ?? ctx.o.reconcileMs) / entries.length : 0;
+    const spreadMs = atStart
+      ? Math.min(ctx.o.reconcileMs, Math.max(RECONCILE_START_SPREAD_MS, entries.length * RECONCILE_START_STEP_MS))
+      : ctx.o.reconcileMs;
+    const step = entries.length > 0 ? spreadMs / entries.length : 0;
     entries.forEach((e, i) => later(Math.floor(i * step), () => {
       reconcileOne(ctx, e.userKey, e).catch(err => {
         if (!noteCoreDown(ctx, err, 'reconciliation')) ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${logDetail(err)}`);
@@ -178,9 +186,9 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
         name: 'reconcile',
         everyMs: () => ctx.o.reconcileMs,
         run: () => {
-          const spread = startPass ? Math.min(ctx.o.reconcileMs, RECONCILE_START_SPREAD_MS) : undefined;
+          const atStart = startPass;
           startPass = false;
-          return reconcileTick(spread);
+          return reconcileTick(atStart);
         }
       };
       loops.push(

@@ -252,7 +252,9 @@ export function recordError (code: CmcErrorCode): void {
  */
 export function errorMessage (e: unknown): string {
   const message = safeMessage(e);
-  const code = e instanceof Error ? (e.cause as { code?: unknown } | null | undefined)?.code : undefined;
+  const cause = e instanceof Error ? e.cause as { code?: unknown, errors?: unknown } | null | undefined : undefined;
+  // an AggregateError cause (undici, one error per address tried) carries the code on its first error
+  const code = cause?.code ?? (Array.isArray(cause?.errors) ? (cause.errors[0] as { code?: unknown } | undefined)?.code : undefined);
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(code) ? `${message} (${code})` : message;
 }
 

@@ -67,6 +67,26 @@ async function deleteWebhook (ctx: Ctx, entry: Entry, hook: HookRef, which: stri
 }
 
 /**
+ * Before a creation: delete every webhook of this grant but `keep` (`webhooks.get` lists the grant's own only). A
+ * creation whose answer was lost, a failed delete or a save that threw after writing leaves one no record holds, and
+ * the core allows 10 per access: once full, creation is refused for good. Best effort: a failure is one line.
+ */
+async function sweepStrays (ctx: Ctx, entry: Entry, keep: string | null): Promise<void> {
+  try {
+    const res = await ctx.connectionFor(entry.apiEndpoint).api([{ method: 'webhooks.get', params: {} }]);
+    const list = res?.[0]?.webhooks;
+    if (!Array.isArray(list)) return;
+    for (const w of list) {
+      if (typeof w?.id !== 'string' || w.id === keep) continue;
+      const hookId = typeof w.url === 'string' ? w.url.slice(w.url.lastIndexOf('/') + 1) : '';
+      await deleteWebhook(ctx, entry, { id: w.id, hookId }, 'a webhook no record holds');
+    }
+  } catch (e) {
+    ctx.logger.warn(`cmc webhook ${logKey(entry.userKey)}: listing its webhooks failed: ${logDetail(e)}`);
+  }
+}
+
+/**
  * Save `entry`. When the save fails and the entry holds a webhook it did not hold before (`before`), that webhook is
  * deleted and `before` put back on the entry, then the error is thrown: no webhook is left on her account that no record
  * holds (B-2026-12-09-6). Reconciliation creates it again.
@@ -217,8 +237,12 @@ export async function reconcileOne (ctx: Ctx, userKey: string, listed?: Entry): 
       const hook = await checkWebhook(ctx, e);
       if (hook.changed) dirty = true;
       if (dirty) await saveWithWebhook(ctx, e, before);
-      // only once the record holds its replacement
-      if (hook.retired != null) await deleteWebhook(ctx, e, hook.retired, 'the webhook at the previous publicBaseUrl');
+      // only once the record holds its replacement; a failed delete is swept before the next creation
+      if (hook.retired != null) {
+        recordError('cmc_webhook_moved');
+        ctx.logger.info(`cmc webhook ${logKey(userKey)}: moved to the configured publicBaseUrl`);
+        await deleteWebhook(ctx, e, hook.retired, 'the webhook at the previous publicBaseUrl');
+      }
     });
   }
   await dispatch(ctx, userKey, 'poll');
@@ -233,6 +257,7 @@ async function checkWebhook (ctx: Ctx, e: Entry): Promise<{ changed: boolean, re
   if (!ctx.o.webhooks.enabled || ctx.hooks.webhookScopes == null) return none;
   const before = e.record.webhook;
   if (before == null) {
+    await sweepStrays(ctx, e, null);
     await createWebhook(ctx, e);
     return { changed: e.record.webhook != null, retired: null };
   }
@@ -243,6 +268,7 @@ async function checkWebhook (ctx: Ctx, e: Entry): Promise<{ changed: boolean, re
   if (error?.id === 'unknown-resource') {
     await forgetHook(before.hookId);
     e.record.webhook = null;
+    await sweepStrays(ctx, e, null);
     await createWebhook(ctx, e);
     recordError('cmc_webhook_recreated');
     return { changed: true, retired: null };
@@ -255,10 +281,9 @@ async function checkWebhook (ctx: Ctx, e: Entry): Promise<{ changed: boolean, re
   if (typeof url === 'string' && url !== hookUrl(ctx, before.hookId)) {
     // B-2026-12-09-5: `publicBaseUrl` changed. The core cannot change a webhook's URL: a new webhook, and the old one
     // is deleted once the record holds the new one. Creation failed: the old one stays, the next poll tries again.
+    await sweepStrays(ctx, e, before.id);
     await createWebhook(ctx, e);
     if (e.record.webhook?.id === before.id) return none;
-    recordError('cmc_webhook_moved');
-    ctx.logger.info(`cmc webhook ${logKey(e.userKey)}: moved to the configured publicBaseUrl`);
     return { changed: true, retired: before };
   }
   await cacheSet(HOOK_KEY(before.hookId), e.userKey);

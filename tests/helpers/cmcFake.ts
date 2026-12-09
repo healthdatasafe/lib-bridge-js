@@ -156,6 +156,7 @@ export class FakeGrant {
       Object.assign(w, p.update);
       return { webhook: { ...w } };
     }
+    if (method === 'webhooks.get') return { webhooks: [...this.webhooks.values()].map(w => ({ ...w })) };
     if (method === 'webhooks.delete') {
       if (!this.webhooks.delete(p.id)) return { error: { id: 'unknown-resource' } };
       return { webhookDeletion: { id: p.id } };
