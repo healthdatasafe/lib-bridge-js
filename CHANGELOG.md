@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- `ws` ≥ 8.23.0 through an `engine.io-client` override (GHSA-37g9-w4hg-h9qr, high; hds-lib → @pryv/socket.io → engine.io-client pins `~8.21.0`, B-2026-12-03-2). Lockfile only; a browser bundle uses the native WebSocket, so nothing shipped changes.
+
 ## [0.31.0] - 2026-12-09
 
 ### Added
