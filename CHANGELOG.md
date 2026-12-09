@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-09
+
+### Added
+
+- **`cmc:inbox:monitor` (option `inbox.monitor`, default off): the inbox on a change instead of every `intervalS`**
+  (B-2026-12-09-1). On, the scheduler worker opens one `pryv.Monitor` with its socket.io update method (hds-lib's
+  patched `pryv`, on a connection of its own to the bridge account) scoped to `:_cmc:inbox` and the accept and revoke
+  types. A change runs the same `inboxTick`, once it is `lagS` old (the loop's read lag is kept) and after `debounceMs`
+  (default 2000): a burst is one run, and a change during a run makes one more run after it, never two at once. The poll
+  stays as a safety net, every `cmc:inbox:monitor:fallbackS` (default 600) while subscribed and every `intervalS` while
+  not. A monitor that could not open, or whose transport gave up (or that the server closed), is opened again after
+  `retryS` (default 30), doubling up to 600 s. One line on connect, disconnect, reconnect and each failed opening, never
+  the endpoint; a core restart is the module's "core unavailable" wording. `stop()` closes it. Config: `cmc:inbox:monitor:
+  true`, or `{ enabled: true, fallbackS, debounceMs, retryS }`; each field from the option, else the config, else the
+  default. Every other bridge is unchanged.
+- **`cmc:inbox-push`** in `CMC_METHOD_IDS`: a run the monitor asked for (`cmc:inbox-poll` stays the timer's), so a
+  `cmc:*` latency condition covers both.
+- `health().inboxMonitor`: `off`, `connected` or `disconnected`. While connected on a quiet inbox, `inboxLagS` reaches
+  `lagS` + `fallbackS` between polls: a readiness check on `inboxLagS` must allow for it.
+- Types `InboxMonitorOptions`, `InboxMonitorFactory` (option `inboxMonitorFactory`, for tests), `InboxMonitor`,
+  `InboxMonitorHandlers`, `InboxMonitorScope`.
+
+### Tests
+
+- [CMMA-H]: off by default (no monitor, poll every `intervalS`); on, one monitor on the inbox, a change runs once, a burst
+  is one run, a change is not run before it is `lagS` old, a change during a run is one more run after it (never two at
+  once), the poll interval follows connect / disconnect / reconnect with one line each, reopening with a doubling wait
+  reset once open, no token and no `SyntaxError` in the lines, `stop()` closes it, the option and config forms. A fake
+  monitor is injected; the default one was checked offline only (an unreachable core rejects the opening).
+
 ## [0.28.0] - 2026-12-09
 
 ### Changed

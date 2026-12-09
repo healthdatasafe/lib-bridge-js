@@ -266,6 +266,10 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:inbox:intervalS` | `inbox.intervalS` | `30` | inbox poll interval |
 | `cmc:inbox:lagS` | `inbox.lagS` | `120` | how far behind now the inbox reads |
 | `cmc:inbox:initialCursor` | `inbox.initialCursor` | `null` | Pryv seconds where a first run starts reading the inbox (set by a migration) |
+| `cmc:inbox:monitor` | `inbox.monitor` | off | `true` or `{ enabled: true, … }`: subscribe to the inbox over socket.io instead of polling it every `intervalS` (see below) |
+| `cmc:inbox:monitor:fallbackS` | `inbox.monitor.fallbackS` | `600` | poll interval while the monitor is subscribed (back to `intervalS` while it is not) |
+| `cmc:inbox:monitor:debounceMs` | `inbox.monitor.debounceMs` | `2000` | a run waits this long after the first change it can read: a burst is one run |
+| `cmc:inbox:monitor:retryS` | `inbox.monitor.retryS` | `30` | first wait before opening again a monitor that could not open or was lost; doubles up to 600 |
 | `cmc:scope:pollIntervalS` | `scope.pollIntervalS` | `60` | scope-answer poll interval |
 | `cmc:reconcile:intervalS` | `reconcile.intervalS` | `900` | reconciliation interval |
 | `cmc:reconcile:grantCheckS` | `reconcile.grantCheckS` | `300` | a poll checks the grant on access-info at most this often, unless the record or its access changed (`0`: every poll). A revocation with no inbox notice and no access error is seen within `grantCheckS` + `intervalS` |
@@ -274,6 +278,17 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:webhooks:publicBaseUrl` | `webhooks.publicBaseUrl` | `null` | public base URL of the bridge for webhooks |
 | `service:apiEndpointHostPattern` | `apiEndpointHostPattern` | `null` (refuses every accept) | allowed host of an accepted apiEndpoint, anchored at the end |
 | `service:patientAppBaseUrl` | `patientAppBaseUrl` | `null` | HDS app base for `patientUrl` |
+
+#### The inbox monitor (`cmc:inbox:monitor`)
+
+Off by default: the inbox is read every `intervalS`. On, the scheduler worker opens one `pryv.Monitor` (socket.io, on a
+connection of its own) on the bridge account's `:_cmc:inbox`, and a change runs the same inbox loop (`cmc:inbox-push` in
+telemetry, `cmc:inbox-poll` for the timer's runs). The loop reads `lagS` behind now, so a change is run once it is `lagS`
+old, then after `debounceMs`; never two runs at once (a change during a run makes one more run after it). The poll stays
+as a safety net: every `fallbackS` while subscribed, every `intervalS` while not. One line on each connect, disconnect
+and failed opening (never the endpoint); a monitor that could not open, or that its transport gave up, is opened again
+after `retryS`, doubling up to 600 s. `stop()` closes it. `health().inboxMonitor` says `off`, `connected` or
+`disconnected`; while connected on a quiet inbox, `inboxLagS` reaches `lagS` + `fallbackS` between polls.
 
 #### The bridge's profile name and picture on its invites (`cmc:invite:profileEndpoint`)
 
