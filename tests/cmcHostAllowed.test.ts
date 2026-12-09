@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { pryv } from 'hds-lib';
 import { hostAllowed, type Ctx } from '../src/cmc/context.ts';
+import { apiEndpointHostAllowed, apiEndpointHostPattern } from '../src/index.ts';
 
 const allowed = (apiEndpoint: string, hostPattern: RegExp | null = /(^|\.)platform\.example$/) =>
   hostAllowed({ o: { hostPattern } } as unknown as Ctx, apiEndpoint);
@@ -40,5 +41,15 @@ describe('[CMHA] cmc hostAllowed', function () {
 
   it('[CMHA3] no pattern accepts nothing', () => {
     assert.equal(allowed('https://tok@abc.platform.example/', null), false);
+  });
+
+  it('[CMHA4] exported for bridges: apiEndpointHostPattern anchors at the end, empty is none; a non-string is refused', () => {
+    const p = apiEndpointHostPattern('\\.platform\\.example');
+    assert.equal(apiEndpointHostAllowed('https://tok@abc.platform.example/', p), true);
+    assert.equal(apiEndpointHostAllowed('https://tok@abc.platform.example.evil.test/', p), false, 'anchored at the end');
+    assert.equal(apiEndpointHostPattern('^demo\\.platform\\.example$')!.source, '^demo\\.platform\\.example$', 'kept as is when anchored');
+    assert.equal(apiEndpointHostPattern(''), null);
+    assert.equal(apiEndpointHostPattern(undefined), null);
+    for (const v of [undefined, null, 42, { toString: () => 'https://tok@abc.platform.example/' }]) assert.equal(apiEndpointHostAllowed(v, p), false);
   });
 });

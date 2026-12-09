@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-09
+
+### Added
+
+- **`apiEndpointHostAllowed(apiEndpoint, pattern)` and `apiEndpointHostPattern(configValue)`, exported** (B-2026-12-03-26
+  item 6): the one apiEndpoint host check, until now copied in bridge-mira, bridge-tempdrop and the CMC module. Fails
+  closed (no pattern, or not a string: false); canonical endpoints only (the host `pryv.Connection` calls, https or
+  local http, no password, query or fragment, at most 1024 characters, an account root). The pattern is anchored at the
+  end. The CMC module's `hostAllowed` now calls it, unchanged in behaviour. A bridge taking an apiEndpoint from a request
+  should call it before storing or calling the endpoint.
+
+### Tests
+
+- [CMHA4] the exported pair: end anchoring, empty pattern, non-string endpoint.
+
 ### Changed
 
 - **`partnerAuthToken: false` declares a bridge with no partner backend**: same effect as unset (partner routes not

@@ -16,6 +16,7 @@ import type { CmcConnection, CmcHooks, CmcRelationship, CmcRelationshipRecord, C
 import { logKey } from './logKey.ts';
 import { errorDetail, safeMessage } from '../lib/errorDetail.ts';
 import { refusalId } from '../lib/grantState.ts';
+import { apiEndpointHostAllowed, apiEndpointHostPattern } from '../lib/apiEndpointHost.ts';
 
 const { getConfig, getLogger } = boiler;
 
@@ -130,8 +131,8 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
       enabled: pick(options.webhooks?.enabled, 'cmc:webhooks:enabled', DEFAULTS.webhooks.enabled) === true,
       publicBaseUrl: pick<string | null>(options.webhooks?.publicBaseUrl, 'cmc:webhooks:publicBaseUrl', DEFAULTS.webhooks.publicBaseUrl)
     },
-    // Anchored at the end, so `\.datasafe\.dev` cannot match `datasafe.dev.evil.com` (mira's rule).
-    hostPattern: pattern == null || pattern === '' ? null : new RegExp(pattern.endsWith('$') ? pattern : `${pattern}$`),
+    // Anchored at the end, so `\.datasafe\.dev` cannot match `datasafe.dev.evil.com`.
+    hostPattern: apiEndpointHostPattern(pattern),
     patientAppBaseUrl: pick<string | null>(options.patientAppBaseUrl, 'service:patientAppBaseUrl', null),
     serviceInfoURL: String(c('service:serviceInfoURL') ?? '')
   };
@@ -216,26 +217,9 @@ export function sameAccess (a: unknown, b: unknown): boolean {
   return typeof a === 'string' && typeof b === 'string' && a !== '' && b !== '' && accessBase(a) === accessBase(b);
 }
 
-/** Fail closed: no pattern, no accepted host. Canonical endpoints only. */
+/** Fail closed: no pattern, no accepted host. Canonical endpoints only (`apiEndpointHostAllowed`). */
 export function hostAllowed (ctx: Ctx, apiEndpoint: string): boolean {
-  if (ctx.o.hostPattern == null) return false;
-  try {
-    if (apiEndpoint.length > 1024 || apiEndpoint.split('://').length !== 2) return false;
-    // The host checked must be the host called: pryv.Connection splits the endpoint with its own
-    // parser, so an endpoint the two parsers read differently is refused.
-    const { endpoint } = pryv.utils.extractTokenAndAPIEndpoint(apiEndpoint);
-    const given = new URL(apiEndpoint);
-    const used = new URL(endpoint);
-    if (used.href !== endpoint || used.search !== '' || used.hash !== '') return false;
-    if (given.protocol !== used.protocol || given.host !== used.host || given.password !== '') return false;
-    // http only on the local machine (tests); a deployed pattern never matches it.
-    if (used.protocol !== 'https:' && !(used.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(used.hostname))) return false;
-    // An account root only (`/` or `/<username>/`): below it an account serves content of its own.
-    if (!/^\/([a-z0-9-]+\/)?$/i.test(used.pathname)) return false;
-    return ctx.o.hostPattern.test(used.hostname);
-  } catch {
-    return false;
-  }
+  return apiEndpointHostAllowed(apiEndpoint, ctx.o.hostPattern);
 }
 
 export function record (method: CmcMethodId, statusClass: StatusClass, startedAt: number, ctx: Ctx): void {

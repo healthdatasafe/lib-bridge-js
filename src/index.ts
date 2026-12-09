@@ -50,6 +50,7 @@ export type { ConversationBinding } from './cmc/conversation.ts';
 
 // Is a data grant still live? (`gone` only on an explicit refusal from the core)
 export { grantState, readAccessInfo, refusalId } from './lib/grantState.ts';
+export { apiEndpointHostAllowed, apiEndpointHostPattern } from './lib/apiEndpointHost.ts';
 export type { GrantState } from './lib/grantState.ts';
 
 // An error for a log line: class, code, message made safe (no URL, token, quoted value), first frames
