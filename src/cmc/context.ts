@@ -258,18 +258,40 @@ export function logDetail (e: unknown): string {
   return errorDetail(e, { anyMessage: true });
 }
 
+/** A connection-level failure's code (Node's socket and DNS errors, undici's), with what it is said as. */
+const CONNECTION_FAILURES = new Map<unknown, string>([
+  ['ECONNREFUSED', 'connection refused'],
+  ['ECONNRESET', 'connection reset'],
+  ['ETIMEDOUT', 'connection timed out'],
+  ['UND_ERR_CONNECT_TIMEOUT', 'connection timed out'],
+  ['UND_ERR_SOCKET', 'connection broken'],
+  ['EAI_AGAIN', 'DNS lookup failed'],
+  ['ENOTFOUND', 'host not found'],
+  ['EHOSTUNREACH', 'host unreachable'],
+  ['ENETUNREACH', 'network unreachable']
+]);
+
 /**
  * Why an error is no API answer, when it is none (B-2026-12-07-3): the core restarting, its proxy answering an HTML error
- * page (lib-js parses every reply as JSON: a `SyntaxError`, its status lost), a 502, 503 or 504, or the core's own
- * `api-unavailable`. Null: any other error. Never the body. Same rule as hds-reader-engine's `coreUnavailable`.
+ * page (lib-js parses every reply as JSON: a `SyntaxError`, its status lost), a 502, 503 or 504, the core's own
+ * `api-unavailable`, or no connection at all: a refused, reset, timed-out or unresolved one (`CONNECTION_FAILURES`), as
+ * undici's `TypeError: fetch failed` carries it in its `cause` (or an `AggregateError`'s `errors`) and superagent on the
+ * error itself. Null: any other error. Never the body. Same rule as hds-reader-engine's `coreUnavailable`.
  */
 export function coreUnavailable (err: unknown): string | null {
-  let e = err as any;
-  for (let depth = 0; e != null && typeof e === 'object' && depth < 3; depth++, e = e.cause) {
+  const queue: Array<{ e: any, depth: number }> = [{ e: err, depth: 0 }];
+  for (let seen = 0; queue.length > 0 && seen < 16; seen++) {
+    const { e, depth } = queue.shift()!;
+    if (e == null || typeof e !== 'object') continue;
     const status = [e.status, e.statusCode, e.response?.status].find((v) => typeof v === 'number');
     if (status === 502 || status === 503 || status === 504) return `HTTP ${status}`;
     if ((refusalId(e) ?? e.errorObject?.id) === 'api-unavailable') return 'api-unavailable';
     if (e.name === 'SyntaxError' && typeof e.message === 'string' && e.message.includes('JSON')) return 'not JSON';
+    const failure = CONNECTION_FAILURES.get(e.code);
+    if (failure != null) return failure;
+    if (depth >= 3) continue;
+    queue.push({ e: e.cause, depth: depth + 1 });
+    if (Array.isArray(e.errors)) for (const sub of e.errors.slice(0, 4)) queue.push({ e: sub, depth: depth + 1 });
   }
   return null;
 }

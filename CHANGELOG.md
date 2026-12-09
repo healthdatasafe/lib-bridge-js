@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **CMC: a refused or broken connection to the core is "core unavailable" too**: `coreUnavailable` now matches undici's
+  `TypeError: fetch failed` whose cause (nested, or an `AggregateError`'s) has a connection code (`ECONNREFUSED`,
+  `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `ENOTFOUND`, `EHOSTUNREACH`, `ENETUNREACH`, `UND_ERR_CONNECT_TIMEOUT`,
+  `UND_ERR_SOCKET`), or a superagent error with that code, so a core outage logs one short warning a minute
+  (`connection refused`) instead of a `fetch failed` line per relationship and tick.
+
 ## [0.29.0] - 2026-12-09
 
 ### Added

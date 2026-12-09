@@ -1038,6 +1038,64 @@ describe('[CMC] CMC relationship module', function () {
       }
     });
 
+    /** undici's error for a connection that failed: `TypeError: fetch failed`, the socket error in its cause. */
+    function fetchFailed (cause: unknown): TypeError {
+      return new TypeError('fetch failed', { cause });
+    }
+    const sysError = (code: string): Error => Object.assign(new Error(`connect ${code} 10.0.0.1:443`), { code, errno: -1, syscall: 'connect' });
+
+    it('[CMQG] coreUnavailable: a refused, reset, timed-out or unresolved connection, undici\'s or superagent\'s; not its other errors', async () => {
+      const { coreUnavailable } = await import('../src/cmc/context.ts');
+      const said: Record<string, string> = {
+        ECONNREFUSED: 'connection refused',
+        ECONNRESET: 'connection reset',
+        ETIMEDOUT: 'connection timed out',
+        UND_ERR_CONNECT_TIMEOUT: 'connection timed out',
+        UND_ERR_SOCKET: 'connection broken',
+        EAI_AGAIN: 'DNS lookup failed',
+        ENOTFOUND: 'host not found',
+        EHOSTUNREACH: 'host unreachable',
+        ENETUNREACH: 'network unreachable'
+      };
+      for (const [code, why] of Object.entries(said)) {
+        assert.equal(coreUnavailable(fetchFailed(sysError(code))), why, `undici ${code}`);
+        assert.equal(coreUnavailable(sysError(code)), why, `superagent ${code}`);
+      }
+      // happy eyeballs: one AggregateError over every address tried
+      const all = new AggregateError([sysError('ECONNREFUSED'), sysError('ECONNREFUSED')], 'connect failed');
+      assert.equal(coreUnavailable(fetchFailed(all)), 'connection refused');
+      assert.equal(coreUnavailable(fetchFailed(new AggregateError([new Error('x'), sysError('EHOSTUNREACH')]))), 'host unreachable');
+      // nested: lib-js wrapping undici's error
+      assert.equal(coreUnavailable(new Error('api call failed', { cause: fetchFailed(sysError('ECONNRESET')) })), 'connection reset');
+      // undici's own error class carries its code on the cause
+      assert.equal(coreUnavailable(fetchFailed(Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' }))), 'connection broken');
+      for (const e of [
+        fetchFailed(undefined),
+        fetchFailed(new Error('unknown scheme')),
+        fetchFailed(Object.assign(new Error('x'), { code: 'CERT_HAS_EXPIRED' })),
+        Object.assign(new Error('x'), { code: 'ERR_INVALID_URL' }),
+        Object.assign(new Error('x'), { code: 'toString' }),
+        new AggregateError([new Error('a'), new Error('b')])
+      ]) assert.equal(coreUnavailable(e), null);
+    });
+
+    it('[CMQH] the inbox loop on a refused connection: one short line, no fetch failed', async () => {
+      (await getConfig()).set('cmc:enabled', true);
+      try {
+        make({ isScheduler: () => true });
+        const ctx = await t.ctx();
+        const lines: string[] = [];
+        ctx.logger.warn = (m: string) => { lines.push(m); };
+        ctx.logger.error = () => {};
+        bridge.api = async () => { throw fetchFailed(sysError('ECONNREFUSED')); };
+        await cmcRel.start();
+        await cmcRel.stop();
+        assert.deepEqual(lines, ['cmc: the core is unavailable (connection refused), the inbox poll put off to its next run']);
+      } finally {
+        (await getConfig()).set('cmc:enabled', false);
+      }
+    });
+
     it('[CMQF] a poll over SLOW_POLL_MS is logged at info with the time of each step; a fast one says nothing', async () => {
       const { SLOW_POLL_MS } = await import('../src/cmc/inbox.ts');
       const ctx = await t.ctx();
