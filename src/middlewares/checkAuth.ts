@@ -11,9 +11,14 @@ let partnerAuthToken: string | null = null;
 
 async function init (): Promise<void> {
   const config = await getConfig();
-  const token = config.get<string>('partnerAuthToken');
+  const token = config.get<string | boolean>('partnerAuthToken');
   partnerAuthToken = (typeof token === 'string' && token.length > 0) ? token : null;
-  if (partnerAuthToken === null) {
+  if (partnerAuthToken === null && token === false) {
+    // `partnerAuthToken: false` says so on purpose: a bridge with no partner backend (mira, tempdrop). Same effect as
+    // unset (routes not mounted, partner-only routes refuse everyone), logged as a fact instead of a warning, so
+    // the warning keeps its meaning for a bridge that does serve a partner and lost its token.
+    getLogger('checkAuth').info('partnerAuthToken: false — no partner backend; partner routes not mounted.');
+  } else if (partnerAuthToken === null) {
     // Logged because the consequence is invisible at runtime: with no token there is
     // no way to authenticate as the partner, so the partner onboarding routes are not
     // mounted (server.ts) and any other partner-only route answers 401 for everyone.

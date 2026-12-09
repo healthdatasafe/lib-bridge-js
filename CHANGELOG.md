@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`partnerAuthToken: false` declares a bridge with no partner backend**: same effect as unset (partner routes not
+  mounted, partner-only routes refuse every caller), logged once per worker at info instead of the
+  `partnerAuthToken is NOT configured` warning, which keeps its meaning for a partner bridge that lost its token.
+  bridge-mira prod logged that warning twice at every restart (no partner backend there).
+
 ## [0.30.0] - 2026-12-09
 
 ### Added
