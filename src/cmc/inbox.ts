@@ -33,6 +33,11 @@ export interface InboxState { cursor: number; overlapIds: string[]; retry: Retry
 
 const ACCEPT = 'consent/accept-cmc';
 const REVOKE = 'consent/revoke-cmc';
+/** What the inbox loop reads (and the inbox monitor watches). */
+export const INBOX_STREAM = ':_cmc:inbox';
+export const INBOX_TYPES = [ACCEPT, REVOKE];
+/** A run from the poll's timer, or one a monitor's change asked for. */
+export type InboxRunMethod = 'cmc:inbox-poll' | 'cmc:inbox-push';
 
 export function inboxStore (ctx: Ctx): SyncStateStore<InboxState> {
   return new SyncStateStore<InboxState>({
@@ -66,7 +71,7 @@ function scheduleRetry (ctx: Ctx, state: InboxState, id: string, attempts: numbe
 /** A poll this long (ms) is logged at info with the time of each of its steps (B-2026-12-08-2); a faster one says nothing. */
 export const SLOW_POLL_MS = 1000;
 
-export async function inboxTick (ctx: Ctx): Promise<void> {
+export async function inboxTick (ctx: Ctx, method: InboxRunMethod = 'cmc:inbox-poll'): Promise<void> {
   const started = ctx.now();
   // per-step wall time (ms) and count, for the slow-poll line only
   const steps: Record<string, { ms: number, n: number }> = {};
@@ -111,7 +116,7 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
     if (state.cursor > toTime) { drained = true; break; }
     const res = await timed('read', () => bridge.api([{
       method: 'events.get',
-      params: { streams: [':_cmc:inbox'], types: [ACCEPT, REVOKE], fromTime: state.cursor, toTime, sortAscending: true, limit: PAGE_LIMIT }
+      params: { streams: [INBOX_STREAM], types: INBOX_TYPES, fromTime: state.cursor, toTime, sortAscending: true, limit: PAGE_LIMIT }
     }]));
     if (res?.[0]?.error != null) throw Object.assign(new Error(`cmc inbox: read failed: ${res[0].error.id}`), { id: res[0].error.id });
     const events: any[] = res?.[0]?.events ?? [];
@@ -149,11 +154,11 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
     await persist();
   }
   ctx.seen.cursor = idle ? Math.max(state.cursor, toTime) : state.cursor;
-  record('cmc:inbox-poll', '2xx', started, ctx);
+  record(method, '2xx', started, ctx);
   const total = ctx.now() - started;
   if (total >= SLOW_POLL_MS) {
     // the steps' sum short of the total is time spent between them (this worker's event loop)
     const parts = Object.entries(steps).map(([k, s]) => `${k} ${Math.round(s.ms)}${s.n > 1 ? `/${s.n}` : ''}`).join(', ');
-    ctx.logger.info(`cmc inbox: slow poll ${Math.round(total)} ms (${parts}; ${fresh} new)`);
+    ctx.logger.info(`cmc inbox: slow ${method === 'cmc:inbox-push' ? 'push run' : 'poll'} ${Math.round(total)} ms (${parts}; ${fresh} new)`);
   }
 }

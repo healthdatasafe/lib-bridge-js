@@ -5,12 +5,14 @@
  *   await cmcRel.start(app);   // in PluginBridge.init, before observability collects the routes
  *
  * Periodic work (inbox, scope answers, reconciliation) runs on the scheduler worker only;
- * everything touching one relationship runs under its owned, generation-checked lease.
+ * everything touching one relationship runs under its owned, generation-checked lease. With
+ * `cmc:inbox:monitor`, the inbox also runs on a change (inboxMonitor.ts), polled every `fallbackS` meanwhile.
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
 import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, noteCoreDown, sameAccess, type Ctx, type Entry } from './context.ts';
-import { inboxTick } from './inbox.ts';
+import { inboxTick, type InboxRunMethod } from './inbox.ts';
+import { pryvInboxMonitor, startInboxWatch, type InboxWatch } from './inboxMonitor.ts';
 import { scopeTick, widen, replace, requestDataSet, openRequest } from './scope.ts';
 import { ensureLive, firstConnectAllowed, reportAccessError, revoke } from './revoke.ts';
 import { mountWebhookRoute, reconcileOne } from './webhook.ts';
@@ -51,9 +53,26 @@ function makeRelationship (ctx: Ctx, entry: Entry): CmcRelationship {
   };
 }
 
-interface Loop { name: string, everyMs: () => number, run: () => Promise<void>, timer?: NodeJS.Timeout, running?: Promise<void> }
+interface Loop {
+  name: string;
+  everyMs: () => number;
+  run: (method: InboxRunMethod) => Promise<void>;
+  timer?: NodeJS.Timeout;
+  /** The interval the timer was set with. */
+  armedMs?: number;
+  running?: Promise<void>;
+  /** A push run asked for while one ran: run once more after it. */
+  again?: boolean;
+}
 
-const internals = new WeakMap<CmcRelationships, { ctx: () => Promise<Ctx>, inboxTick: () => Promise<void>, scopeTick: () => Promise<void>, reconcileTick: () => Promise<void> }>();
+const internals = new WeakMap<CmcRelationships, {
+  ctx: () => Promise<Ctx>,
+  inboxTick: () => Promise<void>,
+  scopeTick: () => Promise<void>,
+  reconcileTick: () => Promise<void>,
+  inboxEveryMs: () => number | null,
+  inboxWatch: () => InboxWatch | null
+}>();
 
 export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRelationships {
   let ctxPromise: Promise<Ctx> | null = null;
@@ -95,16 +114,37 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
 
   const loops: Loop[] = [];
   let started = false;
+  let inboxLoop: Loop | null = null;
+  let watch: InboxWatch | null = null;
 
-  const runLoop = (ctx: Ctx, loop: Loop): void => {
-    if (loop.running != null) return; // never overlap
+  /** `push`: a run the inbox monitor asked for; one asked for while a run is on runs right after it. */
+  const runLoop = (ctx: Ctx, loop: Loop, push = false): void => {
+    if (loop.running != null) { // never overlap
+      if (push) loop.again = true;
+      return;
+    }
+    const method: InboxRunMethod = push ? 'cmc:inbox-push' : 'cmc:inbox-poll';
     const t0 = ctx.now();
-    loop.running = loop.run()
+    loop.running = loop.run(method)
       .catch(e => {
-        if (!noteCoreDown(ctx, e, `the ${loop.name} poll`)) ctx.logger.warn(`cmc ${loop.name}: ${logDetail(e)}`);
-        if (loop.name === 'inbox') record('cmc:inbox-poll', '5xx', t0, ctx);
+        if (!noteCoreDown(ctx, e, `the ${loop.name} ${push ? 'push run' : 'poll'}`)) ctx.logger.warn(`cmc ${loop.name}: ${logDetail(e)}`);
+        if (loop.name === 'inbox') record(method, '5xx', t0, ctx);
       })
-      .finally(() => { loop.running = undefined; });
+      .finally(() => {
+        loop.running = undefined;
+        if (loop.again === true) {
+          loop.again = false;
+          if (started) runLoop(ctx, loop, true);
+        }
+      });
+  };
+
+  /** (Re)set a loop's timer at its current interval. */
+  const arm = (ctx: Ctx, loop: Loop): void => {
+    if (loop.timer != null) clearInterval(loop.timer);
+    loop.armedMs = loop.everyMs();
+    loop.timer = setInterval(() => runLoop(ctx, loop), loop.armedMs);
+    loop.timer.unref();
   };
 
   const instance: CmcRelationships = {
@@ -124,25 +164,38 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       };
       probe();
       if (!ctx.isScheduler()) return;
+      // with the inbox monitor subscribed, the inbox poll is only its safety net
+      const inbox: Loop = {
+        name: 'inbox',
+        everyMs: () => watch?.state === 'connected' ? ctx.o.inbox.monitor.fallbackMs : ctx.o.inbox.intervalMs,
+        run: (method) => inboxTick(ctx, method)
+      };
+      inboxLoop = inbox;
       loops.push(
-        { name: 'inbox', everyMs: () => ctx.o.inbox.intervalMs, run: () => inboxTick(ctx) },
+        inbox,
         { name: 'scope', everyMs: () => ctx.o.scopePollMs, run: () => scopeTick(ctx) },
         { name: 'reconcile', everyMs: () => ctx.o.reconcileMs, run: reconcileTick }
       );
-      for (const loop of loops) {
-        loop.timer = setInterval(() => runLoop(ctx, loop), loop.everyMs());
-        loop.timer.unref();
+      for (const loop of loops) arm(ctx, loop);
+      runLoop(ctx, inbox); // catch up on the inbox right away
+      if (ctx.o.inbox.monitor.enabled) {
+        watch = startInboxWatch(ctx, options.inboxMonitorFactory ?? pryvInboxMonitor, {
+          push: () => { if (started) runLoop(ctx, inbox, true); },
+          changed: () => { if (started) arm(ctx, inbox); }
+        });
       }
-      runLoop(ctx, loops[0]!); // catch up on the inbox right away
     },
 
     async stop () {
       started = false;
+      watch?.stop();
+      watch = null;
       for (const loop of loops) if (loop.timer != null) clearInterval(loop.timer);
       for (const t of timers) clearTimeout(t);
       timers.clear();
       await Promise.allSettled(loops.map(l => l.running).filter(p => p != null));
       loops.length = 0;
+      inboxLoop = null;
       await settleStatusWrites();
     },
 
@@ -151,7 +204,8 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       return {
         scope: { ...scopeState.health },
         activeRelationships: seen?.activeRelationships ?? null,
-        inboxLagS: seen?.cursor != null ? Math.max(0, Math.round(lastCtx!.now() / 1000 - seen.cursor)) : null
+        inboxLagS: seen?.cursor != null ? Math.max(0, Math.round(lastCtx!.now() / 1000 - seen.cursor)) : null,
+        inboxMonitor: watch == null ? 'off' : watch.state
       };
     },
 
@@ -181,7 +235,9 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
     ctx: getCtx,
     inboxTick: async () => inboxTick(await getCtx()),
     scopeTick: async () => scopeTick(await getCtx()),
-    reconcileTick
+    reconcileTick,
+    inboxEveryMs: () => inboxLoop?.armedMs ?? null,
+    inboxWatch: () => watch
   });
   return instance;
 }

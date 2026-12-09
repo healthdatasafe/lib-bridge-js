@@ -36,7 +36,7 @@ type FrameworkErrorCode = (typeof FRAMEWORK_ERROR_CODES)[number];
  * without CMC.
  */
 export const CMC_METHOD_IDS = [
-  'cmc:accept', 'cmc:revoke', 'cmc:dispatch', 'cmc:scope-request', 'cmc:webhook', 'cmc:inbox-poll'
+  'cmc:accept', 'cmc:revoke', 'cmc:dispatch', 'cmc:scope-request', 'cmc:webhook', 'cmc:inbox-poll', 'cmc:inbox-push'
 ] as const;
 export type CmcMethodId = (typeof CMC_METHOD_IDS)[number];
 

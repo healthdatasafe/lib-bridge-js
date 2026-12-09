@@ -12,7 +12,7 @@ import { getCredentialEvent, addCredentialToBridgeAccount } from '../methods/use
 import { cacheLock, cacheRenew, cacheUnlock, cacheDel } from '../lib/cache.ts';
 import { bridgeTelemetry, type CmcMethodId, type CmcErrorCode } from '../lib/observability.ts';
 import { isSchedulerWorker } from '../lib/schedulerRole.ts';
-import type { CmcConnection, CmcHooks, CmcRelationship, CmcRelationshipRecord, CmcRelationshipsOptions } from './types.ts';
+import type { CmcConnection, CmcHooks, CmcRelationship, CmcRelationshipRecord, CmcRelationshipsOptions, InboxMonitorOptions } from './types.ts';
 import { logKey } from './logKey.ts';
 import { errorDetail, safeMessage } from '../lib/errorDetail.ts';
 import { refusalId } from '../lib/grantState.ts';
@@ -31,7 +31,12 @@ export interface Resolved {
     /** The bridge account's profile share, sent as `requesterMeta.hdsProfile`; null when unset or malformed */
     profileEndpoint: string | null;
   };
-  inbox: { intervalMs: number; lagS: number; initialCursor: number | null };
+  inbox: {
+    intervalMs: number;
+    lagS: number;
+    initialCursor: number | null;
+    monitor: { enabled: boolean; fallbackMs: number; debounceMs: number; retryMs: number };
+  };
   scopePollMs: number;
   reconcileMs: number;
   /** A reconciliation poll checks the grant at most this often (ms), unless its record or access changed. */
@@ -82,7 +87,7 @@ export interface Entry {
 const DEFAULTS = {
   appCode: 'hds-bridge-reader',
   invite: { expiresInSeconds: 604800, features: { chat: false, systemMessaging: true } },
-  inbox: { intervalS: 30, lagS: 120, initialCursor: null },
+  inbox: { intervalS: 30, lagS: 120, initialCursor: null, monitor: { enabled: false, fallbackS: 600, debounceMs: 2000, retryS: 30 } },
   scope: { pollIntervalS: 60 },
   reconcile: { intervalS: 900, grantCheckS: 300 },
   leaseTtlMs: 60000,
@@ -111,7 +116,8 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     inbox: {
       intervalMs: 1000 * pick(options.inbox?.intervalS, 'cmc:inbox:intervalS', DEFAULTS.inbox.intervalS),
       lagS: pick(options.inbox?.lagS, 'cmc:inbox:lagS', DEFAULTS.inbox.lagS),
-      initialCursor: pick<number | null>(options.inbox?.initialCursor, 'cmc:inbox:initialCursor', DEFAULTS.inbox.initialCursor)
+      initialCursor: pick<number | null>(options.inbox?.initialCursor, 'cmc:inbox:initialCursor', DEFAULTS.inbox.initialCursor),
+      monitor: resolveInboxMonitor(options.inbox?.monitor, c('cmc:inbox:monitor'))
     },
     scopePollMs: 1000 * pick(options.scope?.pollIntervalS, 'cmc:scope:pollIntervalS', DEFAULTS.scope.pollIntervalS),
     reconcileMs: 1000 * pick(options.reconcile?.intervalS, 'cmc:reconcile:intervalS', DEFAULTS.reconcile.intervalS),
@@ -142,6 +148,30 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     grants: new Map(),
     coreDown: { loggedAt: -Infinity, more: 0 },
     rel: () => { throw new Error('cmc: context not wired'); }
+  };
+}
+
+/**
+ * `inbox.monitor` / `cmc:inbox:monitor`: `true`, or an object (`enabled`, `fallbackS`, `debounceMs`, `retryS`). Each
+ * field comes from the option, else the config, else the default; on only when `enabled` is `true`. A value that is not a
+ * positive number takes the default.
+ */
+export function resolveInboxMonitor (option: unknown, config: unknown): Resolved['inbox']['monitor'] {
+  const asObject = (v: unknown): InboxMonitorOptions =>
+    typeof v === 'boolean' ? { enabled: v } : v != null && typeof v === 'object' ? v as InboxMonitorOptions : {};
+  const o = asObject(option);
+  const c = asObject(config);
+  const field = <K extends keyof InboxMonitorOptions>(k: K): unknown => o[k] !== undefined ? o[k] : c[k];
+  const D = DEFAULTS.inbox.monitor;
+  const positive = (v: unknown, def: number): number => {
+    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : def;
+  };
+  return {
+    enabled: field('enabled') === true,
+    fallbackMs: 1000 * positive(field('fallbackS'), D.fallbackS),
+    debounceMs: positive(field('debounceMs'), D.debounceMs),
+    retryMs: 1000 * positive(field('retryS'), D.retryS)
   };
 }
 

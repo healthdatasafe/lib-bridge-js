@@ -11,7 +11,8 @@ import { createCmcRelationships, _testInternals } from '../src/cmc/index.ts';
 import { unionPermissions, levelContains, dataPermissions, keepShareStreams } from '../src/cmc/scope.ts';
 import { withLease } from '../src/cmc/context.ts';
 import { teardownLocked } from '../src/cmc/revoke.ts';
-import type { CmcHooks, CmcRelationships, CmcRelationshipsOptions } from '../src/cmc/types.ts';
+import { pryvInboxMonitor } from '../src/cmc/inboxMonitor.ts';
+import type { CmcHooks, CmcRelationships, CmcRelationshipsOptions, InboxMonitorFactory, InboxMonitorHandlers, InboxMonitorScope } from '../src/cmc/types.ts';
 import { FakeBridge, FakeGrant, htmlAnswerError } from './helpers/cmcFake.ts';
 
 /**
@@ -1050,6 +1051,208 @@ describe('[CMC] CMC relationship module', function () {
       await t.inboxTick();
       assert.equal(lines.length, 1);
       assert.equal(lines[0], 'cmc inbox: slow poll 2000 ms (state 500, read 500, persist 1000; 0 new)');
+    });
+  });
+
+  // ---- inbox monitor (cmc:inbox:monitor, B-2026-12-09-1) ---- //
+
+  describe('[CMM] inbox monitor', function () {
+    interface Made { scope: InboxMonitorScope, on: InboxMonitorHandlers, closed: boolean }
+    let made: Made[];
+    let openFails: unknown[];
+    let lines: string[];
+    const factory: InboxMonitorFactory = (_bridge, scope, on) => {
+      const m: Made = { scope, on, closed: false };
+      made.push(m);
+      return {
+        open: async () => {
+          const e = openFails.shift();
+          if (e !== undefined) throw e;
+        },
+        close: () => { m.closed = true; }
+      };
+    };
+    const sleepMs = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    async function wait (cond: () => boolean, what: string): Promise<void> {
+      for (let i = 0; i < 200 && !cond(); i++) await sleepMs(5);
+      assert.ok(cond(), what);
+    }
+    /** The inbox pages read so far (one per run on a short inbox). */
+    const inboxReads = () => bridge.calls.filter(c => c.method === 'events.get' && c.params.streams[0] === ':_cmc:inbox').length;
+    const connected = () => cmcRel.health().inboxMonitor === 'connected';
+
+    beforeEach(async () => {
+      made = [];
+      openFails = [];
+      lines = [];
+      (await getConfig()).set('cmc:enabled', true);
+    });
+    afterEach(async () => { (await getConfig()).set('cmc:enabled', false); });
+
+    async function startWith (monitor: unknown, inbox: { lagS?: number } = {}): Promise<void> {
+      make({ inbox: { intervalS: 30, lagS: 120, monitor: monitor as any, ...inbox }, inboxMonitorFactory: factory });
+      const ctx = await t.ctx();
+      // the monitor's lines and the module's core-down line (not the scope probe's)
+      const keep = (m: string) => { if (/^cmc( inbox)?:/.test(m)) lines.push(m); };
+      ctx.logger.info = keep;
+      ctx.logger.warn = keep;
+      await cmcRel.start();
+      await wait(() => inboxReads() > 0, 'the start-up run');
+      await sleepMs(20);
+    }
+
+    it('[CMMA] off by default: no monitor, the poll every intervalS, health says off', async () => {
+      await startWith(undefined);
+      assert.equal(made.length, 0);
+      assert.equal(t.inboxEveryMs(), 30_000);
+      assert.equal(cmcRel.health().inboxMonitor, 'off');
+      assert.deepEqual(lines, []);
+    });
+
+    it('[CMMB] on: one monitor on the inbox; a change runs the inbox once, a burst is one run; the poll every fallbackS', async () => {
+      await startWith({ enabled: true, debounceMs: 20 });
+      assert.equal(made.length, 1);
+      assert.deepEqual(made[0]!.scope, { streams: [':_cmc:inbox'], types: [ACCEPT, REVOKE], modifiedSince: 10000 });
+      await wait(connected, 'connected');
+      assert.equal(t.inboxEveryMs(), 600_000);
+      assert.deepEqual(lines, ['cmc inbox: monitor connected, fallback poll every 600 s']);
+      // an accept dated lagS ago: readable at once
+      const a = await connect('alice', 10000 - 120);
+      const before = inboxReads();
+      made[0]!.on.change(a.arrival);
+      await wait(() => calls.accepted.length === 1, 'accepted by the push run');
+      await sleepMs(40);
+      assert.equal(inboxReads() - before, 1, 'one run');
+      assert.ok(telemetry.allMethods.includes('cmc:inbox-push'));
+      const n = inboxReads();
+      for (let i = 0; i < 5; i++) made[0]!.on.change({ id: 'x' + i, time: 10000 - 200 });
+      await wait(() => inboxReads() > n, 'the burst run');
+      await sleepMs(60);
+      assert.equal(inboxReads() - n, 1, 'a burst is one run');
+    });
+
+    it('[CMMC] a change is run once it is lagS old, not before', async () => {
+      await startWith({ enabled: true, debounceMs: 10 }, { lagS: 0.1 });
+      await wait(connected, 'connected');
+      const a = await connect('bob', 10000);
+      const before = inboxReads();
+      made[0]!.on.change(a.arrival);
+      await sleepMs(40);
+      assert.equal(inboxReads(), before, 'not readable yet: no run');
+      clock += 200;
+      await wait(() => calls.accepted.length === 1, 'run once readable');
+      assert.equal(inboxReads() - before, 1);
+    });
+
+    it('[CMMD] a change during a run: never two runs at once, one more run right after', async () => {
+      await startWith({ enabled: true, debounceMs: 5 });
+      await wait(connected, 'connected');
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let runs = 0;
+      let active = 0;
+      let maxActive = 0;
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => {
+        if (cs[0]?.method !== 'events.get' || cs[0].params.streams[0] !== ':_cmc:inbox') return realApi(cs);
+        runs++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        try {
+          if (runs === 1) await gate;
+          return await realApi(cs);
+        } finally { active--; }
+      };
+      made[0]!.on.change({ time: 9000 });
+      await wait(() => runs === 1, 'first run reading');
+      made[0]!.on.change({ time: 9000 });
+      await sleepMs(30);
+      assert.equal(runs, 1, 'the second waits for the first');
+      release();
+      await wait(() => runs === 2, 'one more run');
+      await sleepMs(30);
+      assert.equal(runs, 2);
+      assert.equal(maxActive, 1);
+    });
+
+    it('[CMME] disconnected: the poll every intervalS until it reconnects; one line each way', async () => {
+      await startWith(true);
+      await wait(connected, 'connected');
+      lines.length = 0;
+      made[0]!.on.disconnected('transport close');
+      assert.equal(t.inboxEveryMs(), 30_000);
+      assert.equal(cmcRel.health().inboxMonitor, 'disconnected');
+      made[0]!.on.disconnected('transport close');
+      made[0]!.on.reconnected();
+      assert.equal(t.inboxEveryMs(), 600_000);
+      assert.equal(cmcRel.health().inboxMonitor, 'connected');
+      assert.deepEqual(lines, [
+        'cmc inbox: monitor disconnected (transport close), polling every 30 s until it reconnects',
+        'cmc inbox: monitor reconnected, fallback poll every 600 s'
+      ]);
+    });
+
+    it('[CMMF] could not open, or lost: opened again after retryS, doubling, reset once open; no token, no SyntaxError', async () => {
+      openFails.push(htmlAnswerError(), new Error('connect to https://secret-token-123@bridge.datasafe.test/ failed'));
+      await startWith({ enabled: true, retryS: 0.02 });
+      await wait(connected, 'open at the third try');
+      assert.equal(made.length, 3);
+      assert.deepEqual(made.map(m => m.closed), [true, true, false]);
+      assert.equal(lines[0], 'cmc inbox: monitor could not open (the core is unavailable (not JSON)), polling every 30 s, next try in 20 ms');
+      assert.match(lines[1]!, /^cmc inbox: monitor could not open \(Error: connect to <url> failed.*\), polling every 30 s, next try in 40 ms$/);
+      assert.equal(lines[2], 'cmc inbox: monitor connected, fallback poll every 600 s');
+      // the transport gives up: closed, the poll every intervalS, opened again after retryS (reset)
+      made[2]!.on.failed(new Error('socket.io: reconnect_failed (gave up after configured attempts)'));
+      assert.equal(made[2]!.closed, true);
+      assert.equal(t.inboxEveryMs(), 30_000);
+      assert.equal(t.inboxWatch()!.retryInMs, 20);
+      const n = inboxReads();
+      made[2]!.on.change({ time: 9000 });
+      await wait(connected, 'open again');
+      assert.equal(made.length, 4);
+      assert.equal(t.inboxEveryMs(), 600_000);
+      await sleepMs(30);
+      assert.equal(inboxReads(), n, 'a closed monitor\'s change runs nothing');
+      assert.ok(!lines.some(l => /secret-token|SyntaxError|DOCTYPE/.test(l)), lines.join('\n'));
+      // an error that keeps it open: core down is the module's one throttled line
+      made[3]!.on.error(htmlAnswerError());
+      assert.ok(connected());
+      assert.equal(lines.at(-1), 'cmc: the core is unavailable (not JSON), the inbox monitor\'s read put off to its next run');
+      assert.equal(lines.filter(l => /SyntaxError|DOCTYPE/.test(l)).length, 0);
+    });
+
+    it('[CMMG] stop closes the monitor; nothing runs after', async () => {
+      await startWith({ enabled: true, debounceMs: 20 });
+      await wait(connected, 'connected');
+      made[0]!.on.change({ time: 9000 });
+      await cmcRel.stop();
+      assert.equal(made[0]!.closed, true);
+      assert.equal(cmcRel.health().inboxMonitor, 'off');
+      const n = bridge.calls.length;
+      await sleepMs(60);
+      assert.equal(bridge.calls.length, n);
+    });
+
+    it('[CMMH] cmc:inbox:monitor: true or an object, the option field by field over the config; the default monitor needs an apiEndpoint', async () => {
+      const { resolveInboxMonitor } = await import('../src/cmc/context.ts');
+      const def = { enabled: false, fallbackMs: 600_000, debounceMs: 2000, retryMs: 30_000 };
+      assert.deepEqual(resolveInboxMonitor(undefined, undefined), def);
+      assert.deepEqual(resolveInboxMonitor(undefined, true), { ...def, enabled: true });
+      assert.deepEqual(resolveInboxMonitor(undefined, { enabled: true, fallbackS: 240 }), { ...def, enabled: true, fallbackMs: 240_000 });
+      assert.deepEqual(resolveInboxMonitor(false, { enabled: true }), def, 'the option wins');
+      assert.deepEqual(resolveInboxMonitor({ fallbackS: 120 }, { enabled: true, fallbackS: 240 }), { ...def, enabled: true, fallbackMs: 120_000 });
+      assert.equal(resolveInboxMonitor(undefined, { enabled: 'true' }).enabled, false, 'true only');
+      assert.equal(resolveInboxMonitor(undefined, { enabled: true, fallbackS: -1 }).fallbackMs, 600_000);
+      assert.equal(resolveInboxMonitor(undefined, { enabled: true, fallbackS: '300' }).fallbackMs, 300_000);
+      (await getConfig()).set('cmc:inbox:monitor', { enabled: true, fallbackS: 240 });
+      try {
+        make();
+        assert.deepEqual((await t.ctx()).o.inbox.monitor, { ...def, enabled: true, fallbackMs: 240_000 });
+      } finally {
+        (await getConfig()).set('cmc:inbox:monitor', undefined);
+      }
+      const on = { change () {}, disconnected () {}, reconnected () {}, failed () {}, error () {} };
+      await assert.rejects(pryvInboxMonitor(bridge, { streams: [':_cmc:inbox'], types: [ACCEPT], modifiedSince: 0 }, on).open(), /no apiEndpoint/);
     });
   });
 

@@ -219,7 +219,11 @@ export interface CmcRelationships {
   /** Mounts `/cmc/hook/:hookId` (webhooks on) and starts the loops (scheduler worker). */
   start (app?: Application): Promise<void>;
   stop (): Promise<void>;
-  health (): { scope: CmcScopeHealth; activeRelationships: number | null; inboxLagS: number | null };
+  /**
+   * `inboxMonitor`: `off` (option off, or not the scheduler worker), else whether the monitor is subscribed. While it is,
+   * the inbox is read on each change and every `fallbackS`, so `inboxLagS` can reach `lagS` + `fallbackS` on a quiet inbox.
+   */
+  health (): { scope: CmcScopeHealth; activeRelationships: number | null; inboxLagS: number | null; inboxMonitor: 'off' | 'connected' | 'disconnected' };
   createInvite (p: CreateInviteParams): Promise<CreateInviteResult>;
   get (userKey: string): Promise<CmcRelationship | null>;
   /** By the back-channel access id, in any of its forms (`<base>` or `<base>:<serial>`). */
@@ -250,7 +254,8 @@ export interface CmcRelationshipsOptions {
    * person sees its profile name and picture (plan 147; default none; malformed is ignored with a warning).
    */
   invite?: { expiresInSeconds?: number; features?: { chat?: boolean; systemMessaging?: boolean }; displayName?: string; profileEndpoint?: string | null };
-  inbox?: { intervalS?: number; lagS?: number; initialCursor?: number | null };
+  /** `cmc:inbox:*`. `monitor`: `true`, or `{ enabled: true, ... }` (`InboxMonitorOptions`); default off. */
+  inbox?: { intervalS?: number; lagS?: number; initialCursor?: number | null; monitor?: boolean | InboxMonitorOptions };
   scope?: { pollIntervalS?: number };
   /**
    * `cmc:reconcile:*`. `grantCheckS` (default 300): a poll checks the grant on access-info at most this often, unless the
@@ -272,4 +277,47 @@ export interface CmcRelationshipsOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Default `isSchedulerWorker()`. */
   isScheduler?: () => boolean;
+  /** The inbox monitor of `inbox.monitor`. Default: `pryv.Monitor` with its socket.io update method. */
+  inboxMonitorFactory?: InboxMonitorFactory;
 }
+
+/**
+ * `cmc:inbox:monitor` (default off): a socket.io subscription on the bridge account's inbox. A change runs the inbox once
+ * it is `lagS` old (the poll's own read, debounced); the poll stays as a safety net, every `fallbackS` while subscribed and
+ * every `intervalS` while not.
+ */
+export interface InboxMonitorOptions {
+  enabled?: boolean;
+  /** Poll interval while the monitor is subscribed (default 600). */
+  fallbackS?: number;
+  /** A burst of changes is one run: the run waits this long (ms) after the first change it can see (default 2000). */
+  debounceMs?: number;
+  /** First wait (s) before opening again a monitor that could not open or was lost; doubles up to 600 (default 30). */
+  retryS?: number;
+}
+
+/** What the module asks an inbox monitor to watch: events.get parameters. */
+export interface InboxMonitorScope { streams: string[]; types: string[]; modifiedSince: number }
+
+/** What an inbox monitor tells the module. No handler is called after `close()`. */
+export interface InboxMonitorHandlers {
+  /** An inbox event created or changed (`time`: Pryv seconds). */
+  change (event: { id?: string; time?: number }): void;
+  /** The socket dropped; its transport reconnects on its own. `reason`: socket.io's code (e.g. `transport close`). */
+  disconnected (reason: string): void;
+  /** Back after `disconnected`, subscribed again. */
+  reconnected (): void;
+  /** The transport gave up or the server closed it: the module closes this monitor and opens another later. */
+  failed (err: unknown): void;
+  /** Any other error (a catch-up read that failed); the monitor stays open. */
+  error (err: unknown): void;
+}
+
+export interface InboxMonitor {
+  /** Resolves once subscribed; rejects when it could not be. */
+  open (): Promise<void>;
+  /** Idempotent. */
+  close (): void;
+}
+
+export type InboxMonitorFactory = (bridge: CmcConnection, scope: InboxMonitorScope, on: InboxMonitorHandlers) => InboxMonitor;
