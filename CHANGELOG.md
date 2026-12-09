@@ -22,6 +22,9 @@
   before; the call is sent again every second, for at most 15 s), then reads what changed meanwhile. A reconnection is
   reported once the core answers again (then the inbox is read), or as `failed` when it does not. A failed `open()` leaves
   no socket open.
+- **The monitor's first read starts on the core's clock**, not the bridge's: `modifiedSince` is shifted by the offset the
+  connection keeps from `meta.serverTime` (one `access-info` read at opening), or set 60 s earlier when the answer has no
+  `meta`. A bridge clock ahead of the core's left out the inbox events of the first seconds after an opening.
 
 ### Tests
 
@@ -29,7 +32,8 @@
   connections, scoped one to matching scopes; the core's own writes: none; dispatch stamps: coarse only): an accept wakes
   it once with the inbox copy, a revoke too, other writes are read and not reported; `@pryv/monitor`'s scoped subscription
   is not woken by the accept (the cause); `open()` waits for the core's answer and the first read, leaves nothing open
-  when it fails; reconnection, transport given up, server close, `close()` during `open()`.
+  when it fails; reconnection, transport given up, server close, `close()` during `open()`; a bridge clock 30 s ahead
+  (the core's time, and the 60 s margin without `meta`).
 - [LCMA] / [LCMR] (live, `CMC_LIVE=1`): the monitor is woken by the accept's inbox copy and by the revoke notice; the
   title says whether the scoped subscription was (demo, 2026-12-09: it was not).
 

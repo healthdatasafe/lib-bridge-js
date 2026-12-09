@@ -68,6 +68,9 @@ class FakeCore {
   answers = true;
   refuseSocket = false;
   failReads = false;
+  /** The core's clock less the bridge's (`deltaTime`), and an answer without `meta`. */
+  deltaS = 0;
+  noMeta = false;
   reads = 0;
   probes = 0;
   private clock = 1000;
@@ -109,8 +112,13 @@ class FakeCore {
     const Connection: new (apiEndpoint: string) => any = P.Connection;
     class FakeConnection extends Connection {
       get socket () { return socket; }
-      async get () {
+      async get (path: string) {
         if (core.failReads) throw new Error('read failed');
+        if (path === 'access-info') {
+          if (core.noMeta) throw new Error('Cannot find .meta in response.');
+          // as `_handleMeta` does with the answer's `meta.serverTime`
+          (this as any)._deltaTime = { value: core.deltaS, weight: 1 };
+        }
         return { streams: [] };
       }
 
@@ -146,8 +154,8 @@ function recorder () {
 describe('[CMP] the pryv inbox monitor, against the core\'s notifications', function () {
   let core: FakeCore;
   let monitors: InboxMonitor[];
-  const monitorOf = (on: InboxMonitorHandlers, answerTimeoutMs = 300): InboxMonitor => {
-    const m = createPryvInboxMonitor({ connection: () => core.connection(), answerTimeoutMs })(BRIDGE, { ...SCOPE }, on);
+  const monitorOf = (on: InboxMonitorHandlers, answerTimeoutMs = 300, scope: Partial<InboxMonitorScope> = {}): InboxMonitor => {
+    const m = createPryvInboxMonitor({ connection: () => core.connection(), answerTimeoutMs })(BRIDGE, { ...SCOPE, ...scope }, on);
     monitors.push(m);
     return m;
   };
@@ -248,6 +256,31 @@ describe('[CMP] the pryv inbox monitor, against the core\'s notifications', func
     socket._io = null; // `@pryv/socket.io` after reconnect_failed
     socket.emit('error', new Error('socket.io: reconnect_failed'));
     assert.equal(r.failed.length, 3);
+  });
+
+  it('[CMPG] a bridge clock 30 s ahead of the core\'s: the first read starts at the core\'s time (else 60 s earlier)', async () => {
+    // the core is at 1000, the bridge says 1030
+    core.deltaS = -30;
+    const a = recorder();
+    await monitorOf(a.on, 300, { modifiedSince: 1030 }).open();
+    const copy = core.accept(); // modified 1002, on the core's clock
+    await until(() => a.r.changes.length > 0, 'the accept reported');
+    assert.deepEqual(a.r.changes.map(e => e.id), [copy.id]);
+
+    // no `meta` in the answer: the bridge's clock less 60 s
+    core.noMeta = true;
+    const b = recorder();
+    await monitorOf(b.on, 300, { modifiedSince: 1035 }).open();
+    assert.deepEqual(b.r.changes.map(e => e.id), [copy.id], 'read from 975: the copy (1002) is in');
+    const later = core.accept();
+    await until(() => b.r.changes.length > 1, 'the next accept reported');
+    assert.deepEqual(b.r.changes.map(e => e.id), [copy.id, later.id]);
+
+    // the core cannot be read: open() fails, nothing left open
+    core.noMeta = false;
+    core.failReads = true;
+    await assert.rejects(monitorOf(recorder().on).open(), /read failed/);
+    assert.equal(core.sockets.size, 2);
   });
 
   it('[CMPF] close(): the socket closed, nothing reported after; during open(): nothing left open', async () => {

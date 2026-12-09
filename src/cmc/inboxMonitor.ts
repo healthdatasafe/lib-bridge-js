@@ -26,6 +26,26 @@ export interface PryvInboxMonitorOptions {
 }
 
 const ANSWER_TIMEOUT_MS = 15_000;
+/** Without the core's time, the first read starts this much earlier than the bridge's clock says. */
+export const CLOCK_MARGIN_S = 60;
+
+/**
+ * `modifiedSince` (the bridge's clock) on the core's clock: events' `modified` is the core's time, so a bridge clock ahead
+ * of the core's would leave out the inbox events of the first seconds after the opening. `pryv.Connection` keeps the
+ * offset from each answer's `meta.serverTime` (`deltaTime`); one `access-info` read gives it. Without it (no `meta`), the
+ * bridge's clock less `CLOCK_MARGIN_S`: an event read twice only makes one more inbox run, which reads from its cursor.
+ */
+async function coreModifiedSince (connection: any, bridgeS: number): Promise<number> {
+  try {
+    await connection.get('access-info');
+    const delta = connection.deltaTime;
+    if (typeof delta === 'number' && Number.isFinite(delta)) return bridgeS + delta;
+  } catch (err) {
+    // the core cannot be read: open() fails with why (only an answer without `meta` falls back)
+    if (!/meta/i.test((err as Error)?.message ?? '')) throw err;
+  }
+  return bridgeS - CLOCK_MARGIN_S;
+}
 
 /**
  * The default monitor: `pryv.Monitor` (hds-lib's `pryv`, patched with `@pryv/monitor` and `@pryv/socket.io`) reading the
@@ -126,7 +146,9 @@ export function createPryvInboxMonitor (opts: PryvInboxMonitorOptions = {}): Inb
       async open () {
         if (typeof apiEndpoint !== 'string') throw new Error('cmc inbox monitor: the bridge connection has no apiEndpoint');
         const connection = newConnection(apiEndpoint);
-        monitor = new P.Monitor(connection, { ...scope });
+        const modifiedSince = await coreModifiedSince(connection, scope.modifiedSince);
+        if (closed) return;
+        monitor = new P.Monitor(connection, { ...scope, modifiedSince });
         let lastError: unknown = null;
         monitor.on('event', (e: { id?: string, time?: number }) => { if (!closed) on.change(e); });
         monitor.on('error', (e: unknown) => {
