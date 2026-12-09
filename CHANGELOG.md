@@ -2,11 +2,36 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`cmc:reconcile:startS` (option `reconcile.startS`, default 10): a reconciliation soon after start** (B-2026-12-09-4).
+  On the scheduler worker, the first reconciliation runs `startS` after `start()`, spread over `min(intervalS, 60 s)`
+  instead of the period, then every `intervalS` as before. With webhooks on (`intervalS` 900), a relationship's missing or
+  inactive webhook and its first poll came 15 to 30 min after a restart; now within about a minute. Negative: no start
+  pass (the old behaviour). Every bridge on the module gets it by default: one extra reconciliation per start.
+- `cmc_webhook_moved` in `CMC_ERROR_CODES`.
+
+### Fixed
+
 - **CMC: a refused or broken connection to the core is "core unavailable" too**: `coreUnavailable` now matches undici's
   `TypeError: fetch failed` whose cause (nested, or an `AggregateError`'s) has a connection code (`ECONNREFUSED`,
   `ECONNRESET`, `ETIMEDOUT`, `EAI_AGAIN`, `ENOTFOUND`, `EHOSTUNREACH`, `ENETUNREACH`, `UND_ERR_CONNECT_TIMEOUT`,
   `UND_ERR_SOCKET`), or a superagent error with that code, so a core outage logs one short warning a minute
   (`connection refused`) instead of a `fetch failed` line per relationship and tick.
+- **A webhook follows `publicBaseUrl`** (B-2026-12-09-5). Reconciliation compared only the stored webhook's existence and
+  state, so after a change of public URL every hook kept calling the old host. It now compares the hook's URL with the
+  configured one; on a mismatch it creates a new webhook, saves the record, then deletes the old one (the core lets
+  `webhooks.update` change `state` and `scopes` only). A failed creation keeps the old one for the next poll.
+- **No orphan webhook when the record save fails** (B-2026-12-09-6). A webhook created at accept or by reconciliation,
+  whose relationship record then failed to save, stayed on her account with no record holding it (and reconciliation
+  made one more on each try). The new webhook is now deleted (best effort, one warning if that fails too) and the error
+  thrown as before: the arrival or the poll is retried.
+
+### Tests
+
+- [CMWG] moved webhook (failed creation keeps the old one; then new URL, old deleted, left alone once right); [CMWH] a
+  failed save after `webhooks.create` leaves no webhook, at accept and at reconciliation; [CMWI] start pass made the
+  missing webhook and the first poll, none with `startS` negative. The fake grant answers `webhooks.delete`.
 
 ## [0.29.0] - 2026-12-09
 

@@ -156,6 +156,10 @@ export class FakeGrant {
       Object.assign(w, p.update);
       return { webhook: { ...w } };
     }
+    if (method === 'webhooks.delete') {
+      if (!this.webhooks.delete(p.id)) return { error: { id: 'unknown-resource' } };
+      return { webhookDeletion: { id: p.id } };
+    }
     if (method === 'events.get') return { events: this.events.filter(e => p.streams.some((s: string) => e.streamIds.includes(s))) };
     if (method === 'events.create') {
       const e = { id: 'g' + (++this.seq), time: 0, streamIds: p.streamIds, type: p.type, content: p.content };

@@ -39,6 +39,8 @@ export interface Resolved {
   };
   scopePollMs: number;
   reconcileMs: number;
+  /** The first reconciliation, this long after `start()` (ms); null: none before `reconcileMs` (B-2026-12-09-4). */
+  reconcileStartMs: number | null;
   /** A reconciliation poll checks the grant at most this often (ms), unless its record or access changed. */
   grantCheckMs: number;
   leaseTtlMs: number;
@@ -89,7 +91,7 @@ const DEFAULTS = {
   invite: { expiresInSeconds: 604800, features: { chat: false, systemMessaging: true } },
   inbox: { intervalS: 30, lagS: 120, initialCursor: null, monitor: { enabled: false, fallbackS: 600, debounceMs: 2000, retryS: 30 } },
   scope: { pollIntervalS: 60 },
-  reconcile: { intervalS: 900, grantCheckS: 300 },
+  reconcile: { intervalS: 900, grantCheckS: 300, startS: 10 },
   leaseTtlMs: 60000,
   webhooks: { enabled: false, publicBaseUrl: null }
 };
@@ -122,6 +124,7 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     scopePollMs: 1000 * pick(options.scope?.pollIntervalS, 'cmc:scope:pollIntervalS', DEFAULTS.scope.pollIntervalS),
     reconcileMs: 1000 * pick(options.reconcile?.intervalS, 'cmc:reconcile:intervalS', DEFAULTS.reconcile.intervalS),
     grantCheckMs: 1000 * pick(options.reconcile?.grantCheckS, 'cmc:reconcile:grantCheckS', DEFAULTS.reconcile.grantCheckS),
+    reconcileStartMs: startDelayMs(pick<unknown>(options.reconcile?.startS, 'cmc:reconcile:startS', DEFAULTS.reconcile.startS)),
     leaseTtlMs: pick(options.leaseTtlMs, 'cmc:leaseTtlMs', DEFAULTS.leaseTtlMs),
     webhooks: {
       enabled: pick(options.webhooks?.enabled, 'cmc:webhooks:enabled', DEFAULTS.webhooks.enabled) === true,
@@ -149,6 +152,12 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     coreDown: { loggedAt: -Infinity, more: 0 },
     rel: () => { throw new Error('cmc: context not wired'); }
   };
+}
+
+/** `reconcile.startS` / `cmc:reconcile:startS` in ms: a number ≥ 0 (a numeric string too); negative or anything else: none. */
+function startDelayMs (v: unknown): number | null {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? 1000 * n : null;
 }
 
 /**
