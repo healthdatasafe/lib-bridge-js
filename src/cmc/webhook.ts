@@ -13,7 +13,7 @@ import type { Application, Request, Response } from 'express';
 import { cacheGet, cacheSet, cacheDel } from '../lib/cache.ts';
 import {
   getEntry, saveEntry, listEntries, withLease, againKey, hookKey as HOOK_KEY, forgetHook, record, recordError,
-  logDetail, errorDetail, nowS, type Ctx, type Entry
+  logDetail, errorDetail, nowS, grantCheckDue, noteCoreDown, type Ctx, type Entry
 } from './context.ts';
 import { confirm } from './revoke.ts';
 import type { ChangeContext } from './types.ts';
@@ -84,7 +84,9 @@ export function mountWebhookRoute (ctx: Ctx, app: Application): void {
     record('cmc:webhook', '2xx', started, ctx);
     const messages = (req.body as { messages?: unknown })?.messages;
     const scopeKeys = Array.isArray(messages) ? messages.filter((m): m is string => typeof m === 'string') : [];
-    dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: ${logDetail(e)}`));
+    dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => {
+      if (!noteCoreDown(ctx, e, 'a webhook dispatch')) ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: ${logDetail(e)}`);
+    });
   });
 }
 
@@ -141,13 +143,19 @@ export async function dispatch (ctx: Ctx, userKey: string, reason: ChangeContext
 }
 
 /**
- * One relationship's reconciliation: `ensureLive`; `onAccepted` again when it had failed; the
- * webhook recreated when missing and reactivated when inactive; then a `poll` dispatch.
+ * One relationship's reconciliation: its grant confirmed when due (`grantCheckDue`); `onAccepted` again when it had
+ * failed; the webhook recreated when missing and reactivated when inactive; then a `poll` dispatch.
+ *
+ * B-2026-12-07-4: `listed` is the entry the reconciliation tick just listed, so no record is read here; the dispatch reads
+ * it once, under the lease, as the record `onChange` gets. A poll is then one record read on the bridge account (plus the
+ * tick's one list) and, at most every `grantCheckMs`, one access-info on hers: it was two reads and one access-info. A
+ * listed entry may be up to one period old: a relationship ended since reads null under the lease and is not dispatched;
+ * a grant check on an older record is generation-checked (`teardownLocked`).
  */
-export async function reconcileOne (ctx: Ctx, userKey: string): Promise<void> {
-  const entry = await getEntry(userKey);
+export async function reconcileOne (ctx: Ctx, userKey: string, listed?: Entry): Promise<void> {
+  const entry = listed ?? await getEntry(userKey);
   if (entry == null) return;
-  if ((await confirm(ctx, entry)).state === 'gone') return;
+  if (grantCheckDue(ctx, entry) && (await confirm(ctx, entry)).state === 'gone') return;
   if (!entry.record.acceptHookDone || (ctx.o.webhooks.enabled && ctx.hooks.webhookScopes != null)) {
     await withLease(ctx, userKey, async () => {
       const e = await getEntry(userKey);

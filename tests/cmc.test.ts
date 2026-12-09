@@ -12,7 +12,7 @@ import { unionPermissions, levelContains, dataPermissions, keepShareStreams } fr
 import { withLease } from '../src/cmc/context.ts';
 import { teardownLocked } from '../src/cmc/revoke.ts';
 import type { CmcHooks, CmcRelationships, CmcRelationshipsOptions } from '../src/cmc/types.ts';
-import { FakeBridge, FakeGrant } from './helpers/cmcFake.ts';
+import { FakeBridge, FakeGrant, htmlAnswerError } from './helpers/cmcFake.ts';
 
 /**
  * CMC relationship module (plan 129 WP3 stage B), DESIGN.md §11 "Unit": fake bridge account and
@@ -876,6 +876,181 @@ describe('[CMC] CMC relationship module', function () {
     } finally {
       (await getConfig()).set('cmc:enabled', false);
     }
+  });
+
+  // ---- poll load (B-2026-12-07-4), core unavailable (B-2026-12-07-3), slow inbox polls (B-2026-12-08-2) ---- //
+
+  describe('[CMQ] poll load and an unavailable core', function () {
+    /** Counts, per poll: the tick's list, single record reads, her access-info. */
+    function counter (grant: FakeGrant, key: string) {
+      const n = { list: 0, record: 0 };
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => {
+        if (cs.length === 1 && cs[0].method === 'events.get') {
+          if (cs[0].params.streams[0] === 'main-users') n.list++;
+          if (cs[0].params.streams[0] === 'main-users-' + key) n.record++;
+        }
+        return realApi(cs);
+      };
+      const accessInfo = () => grant.calls.filter(c => c.method === 'getAccessInfo').length;
+      let base = { list: 0, record: 0, accessInfo: accessInfo() };
+      return {
+        /** Since the last take. */
+        take () {
+          const now = { list: n.list, record: n.record, accessInfo: accessInfo() };
+          const d = { list: now.list - base.list, record: now.record - base.record, accessInfo: now.accessInfo - base.accessInfo };
+          base = now;
+          return d;
+        }
+      };
+    }
+
+    /** One reconciliation tick, run to its end (one relationship: dispatched at offset 0). */
+    async function poll (): Promise<void> {
+      const n = calls.change.length + calls.revoked.length;
+      await t.reconcileTick();
+      for (let i = 0; i < 100 && calls.change.length + calls.revoked.length === n; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+
+    it('[CMQA] a poll reads the record once; the grant is checked when unchanged at most every grantCheckS, at once when the record changed', async () => {
+      make({ reconcile: { intervalS: 15, grantCheckS: 300 } });
+      const a = await connect('alice', 5000, 't1', 'bc-a');
+      await t.inboxTick();
+      const c = counter(a.grant, KEY('alice'));
+      await poll();
+      assert.deepEqual(c.take(), { list: 1, record: 1, accessInfo: 1 }, 'first poll: never confirmed, checked');
+      for (let i = 0; i < 3; i++) {
+        clock += 15_000;
+        await poll();
+        assert.deepEqual(c.take(), { list: 1, record: 1, accessInfo: 0 }, `poll ${i + 2}: confirmed ${15 * (i + 1)} s ago, not checked`);
+      }
+      // a revocation with no notice and no access error: seen once the confirmation is grantCheckS old
+      a.grant.state = 'gone';
+      clock += 15_000;
+      await poll();
+      assert.equal(calls.revoked.length, 0, 'within grantCheckS');
+      clock += 300_000;
+      await poll();
+      assert.deepEqual(calls.revoked.map(x => x.reason), ['grant-gone'], 'checked again after grantCheckS, torn down');
+      assert.equal(c.take().accessInfo, 1);
+      assert.equal(calls.change.filter(x => x.reason === 'poll').length, 5, 'every live poll dispatched');
+    });
+
+    it('[CMQB] a new record (re-accept) is checked on the next poll; ensureLive always checks; grantCheckS 0 checks every poll', async () => {
+      make({ reconcile: { intervalS: 15, grantCheckS: 300 } });
+      await connect('alice', 5000, 't1', 'bc-a');
+      await t.inboxTick();
+      await poll();
+      // same person, new grant: another generation and endpoint
+      const p2 = person('alice', 't2');
+      const inv2 = await invite('alice', 'bc-a');
+      arrive({ endpoint: p2.endpoint, bc: 'bc-a', inviteEventId: inv2, username: 'alice', time: 5300 });
+      await t.inboxTick();
+      const c = counter(p2.grant, KEY('alice'));
+      clock += 15_000;
+      await poll();
+      assert.equal(c.take().accessInfo, 1, 'the new grant is checked at once');
+      clock += 15_000;
+      await poll();
+      assert.equal(c.take().accessInfo, 0);
+      assert.equal(await cmcRel.ensureLive(KEY('alice')), true);
+      assert.equal(c.take().accessInfo, 1, 'ensureLive is an explicit check');
+      await cmcRel.stop();
+      make({ reconcile: { intervalS: 15, grantCheckS: 0 } });
+      clock += 15_000;
+      await poll();
+      clock += 15_000;
+      await poll();
+      assert.equal(c.take().accessInfo, 2, 'grantCheckS 0: every poll');
+    });
+
+    it('[CMQC] coreUnavailable: an HTML page, a 502/503/504, api-unavailable; nothing else', async () => {
+      const { coreUnavailable } = await import('../src/cmc/context.ts');
+      assert.equal(coreUnavailable(htmlAnswerError()), 'not JSON');
+      for (const status of [502, 503, 504]) assert.equal(coreUnavailable(Object.assign(new Error('x'), { status })), `HTTP ${status}`);
+      assert.equal(coreUnavailable(Object.assign(new Error('x'), { response: { status: 503 } })), 'HTTP 503');
+      assert.equal(coreUnavailable(Object.assign(new Error('API call result is not an Array'), { innerObject: { error: { id: 'api-unavailable' } } })), 'api-unavailable');
+      assert.equal(coreUnavailable(Object.assign(new Error('Service Error: x'), { statusCode: 501, errorObject: { id: 'api-unavailable' } })), 'api-unavailable');
+      assert.equal(coreUnavailable(new Error('wrapped', { cause: htmlAnswerError() })), 'not JSON');
+      for (const e of [new Error('fetch failed'), Object.assign(new Error('x'), { status: 500 }), Object.assign(new Error('x'), { id: 'invalid-access-token' }), null, 'text']) {
+        assert.equal(coreUnavailable(e), null);
+      }
+    });
+
+    it('[CMQD] the bridge\'s core answering an HTML 502 page: one short warning for the whole reconciliation, no SyntaxError, no body', async () => {
+      make({ reconcile: { intervalS: 0.03 } });
+      for (const [u, i] of [['alice', 0], ['bob', 1], ['carol', 2]] as const) await connect(u, 5000 + i);
+      await t.inboxTick();
+      const ctx = await t.ctx();
+      const lines: string[] = [];
+      ctx.logger.warn = (m: string) => { lines.push(m); };
+      const realApi = bridge.api.bind(bridge);
+      let down = true;
+      // the list answers (taken before the restart), every record read gets the proxy's page
+      bridge.api = async (cs: any[]) => {
+        if (down && cs.some(c => c.method === 'events.get' && String(c.params.streams[0]).startsWith('main-users-'))) throw htmlAnswerError();
+        return realApi(cs);
+      };
+      calls.change.length = 0;
+      await t.reconcileTick();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      assert.deepEqual(lines, ['cmc: the core is unavailable (not JSON), reconciliation put off to its next run']);
+      assert.equal(calls.change.length, 0);
+      // a minute later, the next line counts the ones it stood for; once back, polls run as before
+      clock += 60_000;
+      await t.reconcileTick();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      assert.equal(lines.length, 2);
+      assert.equal(lines[1], 'cmc: the core is unavailable (not JSON), reconciliation put off to its next run; 2 more put off since the last line');
+      assert.ok(!lines.some(l => /SyntaxError|DOCTYPE/.test(l)));
+      down = false;
+      await t.reconcileTick();
+      for (let i = 0; i < 50 && calls.change.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(calls.change.length, 3);
+      assert.equal(lines.length, 2);
+      // an inbox arrival that meets the page goes to the retry list, under the same throttled line
+      await connect('dave', 5100);
+      down = true;
+      telemetry.errors.length = 0;
+      await t.inboxTick();
+      down = false;
+      assert.ok(!lines.some(l => /SyntaxError|DOCTYPE|arrival/.test(l)), lines.join('\n'));
+      assert.deepEqual(telemetry.errors, ['cmc_inbox_retry'], 'the arrival waits on the retry list');
+      assert.equal(await getCredentialEvent(KEY('dave')), null);
+    });
+
+    it('[CMQE] the inbox loop on a core restart: one short line, no SyntaxError', async () => {
+      (await getConfig()).set('cmc:enabled', true);
+      try {
+        make({ isScheduler: () => true });
+        const ctx = await t.ctx();
+        const lines: string[] = [];
+        ctx.logger.warn = (m: string) => { lines.push(m); };
+        ctx.logger.error = () => {};
+        bridge.api = async () => { throw htmlAnswerError(); };
+        await cmcRel.start();
+        await cmcRel.stop();
+        assert.deepEqual(lines, ['cmc: the core is unavailable (not JSON), the inbox poll put off to its next run']);
+      } finally {
+        (await getConfig()).set('cmc:enabled', false);
+      }
+    });
+
+    it('[CMQF] a poll over SLOW_POLL_MS is logged at info with the time of each step; a fast one says nothing', async () => {
+      const { SLOW_POLL_MS } = await import('../src/cmc/inbox.ts');
+      const ctx = await t.ctx();
+      const lines: string[] = [];
+      ctx.logger.info = (m: string) => { lines.push(m); };
+      await t.inboxTick();
+      assert.deepEqual(lines, [], 'fast');
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => { clock += SLOW_POLL_MS / 2; return realApi(cs); };
+      clock += 3_600_000;
+      await t.inboxTick();
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0], 'cmc inbox: slow poll 2000 ms (state 500, read 500, persist 1000; 0 new)');
+    });
   });
 
   // ---- webhook, reconciliation, dispatch ---- //

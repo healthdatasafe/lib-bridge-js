@@ -9,7 +9,7 @@
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
-import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, sameAccess, type Ctx, type Entry } from './context.ts';
+import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, noteCoreDown, sameAccess, type Ctx, type Entry } from './context.ts';
 import { inboxTick } from './inbox.ts';
 import { scopeTick, widen, replace, requestDataSet, openRequest } from './scope.ts';
 import { ensureLive, firstConnectAllowed, reportAccessError, revoke } from './revoke.ts';
@@ -78,13 +78,18 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
     timers.add(t);
   };
 
-  /** Each relationship at its own offset, spread over the period. */
+  /**
+   * Each relationship at its own offset, spread over the period. The listed entry is handed on: `reconcileOne` reads no
+   * record before its dispatch (B-2026-12-07-4).
+   */
   const reconcileTick = async (): Promise<void> => {
     const ctx = await getCtx();
     const entries = await listEntries(ctx);
     const step = entries.length > 0 ? ctx.o.reconcileMs / entries.length : 0;
     entries.forEach((e, i) => later(Math.floor(i * step), () => {
-      reconcileOne(ctx, e.userKey).catch(err => ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${logDetail(err)}`));
+      reconcileOne(ctx, e.userKey, e).catch(err => {
+        if (!noteCoreDown(ctx, err, 'reconciliation')) ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${logDetail(err)}`);
+      });
     }));
   };
 
@@ -96,7 +101,7 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
     const t0 = ctx.now();
     loop.running = loop.run()
       .catch(e => {
-        ctx.logger.warn(`cmc ${loop.name}: ${logDetail(e)}`);
+        if (!noteCoreDown(ctx, e, `the ${loop.name} poll`)) ctx.logger.warn(`cmc ${loop.name}: ${logDetail(e)}`);
         if (loop.name === 'inbox') record('cmc:inbox-poll', '5xx', t0, ctx);
       })
       .finally(() => { loop.running = undefined; });

@@ -15,6 +15,7 @@ import { isSchedulerWorker } from '../lib/schedulerRole.ts';
 import type { CmcConnection, CmcHooks, CmcRelationship, CmcRelationshipRecord, CmcRelationshipsOptions } from './types.ts';
 import { logKey } from './logKey.ts';
 import { errorDetail, safeMessage } from '../lib/errorDetail.ts';
+import { refusalId } from '../lib/grantState.ts';
 
 const { getConfig, getLogger } = boiler;
 
@@ -33,6 +34,8 @@ export interface Resolved {
   inbox: { intervalMs: number; lagS: number; initialCursor: number | null };
   scopePollMs: number;
   reconcileMs: number;
+  /** A reconciliation poll checks the grant at most this often (ms), unless its record or access changed. */
+  grantCheckMs: number;
   leaseTtlMs: number;
   webhooks: { enabled: boolean; publicBaseUrl: string | null };
   hostPattern: RegExp | null;
@@ -51,6 +54,10 @@ export interface Ctx {
   logger: ReturnType<typeof getLogger>;
   /** Last values seen by this worker, for `health()`. */
   seen: { activeRelationships: number | null; cursor: number | null };
+  /** Per relationship, when its grant was last confirmed live and for which record (`grantKey`). Never logged. */
+  grants: Map<string, { key: string; at: number }>;
+  /** The "core unavailable" log line, said once per `CORE_DOWN_LOG_MS` (`noteCoreDown`). */
+  coreDown: { loggedAt: number; more: number };
   /** The plugin-facing view of a stored relationship (set by `createCmcRelationships`). */
   rel: (entry: Entry) => CmcRelationship;
 }
@@ -77,7 +84,7 @@ const DEFAULTS = {
   invite: { expiresInSeconds: 604800, features: { chat: false, systemMessaging: true } },
   inbox: { intervalS: 30, lagS: 120, initialCursor: null },
   scope: { pollIntervalS: 60 },
-  reconcile: { intervalS: 900 },
+  reconcile: { intervalS: 900, grantCheckS: 300 },
   leaseTtlMs: 60000,
   webhooks: { enabled: false, publicBaseUrl: null }
 };
@@ -108,6 +115,7 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     },
     scopePollMs: 1000 * pick(options.scope?.pollIntervalS, 'cmc:scope:pollIntervalS', DEFAULTS.scope.pollIntervalS),
     reconcileMs: 1000 * pick(options.reconcile?.intervalS, 'cmc:reconcile:intervalS', DEFAULTS.reconcile.intervalS),
+    grantCheckMs: 1000 * pick(options.reconcile?.grantCheckS, 'cmc:reconcile:grantCheckS', DEFAULTS.reconcile.grantCheckS),
     leaseTtlMs: pick(options.leaseTtlMs, 'cmc:leaseTtlMs', DEFAULTS.leaseTtlMs),
     webhooks: {
       enabled: pick(options.webhooks?.enabled, 'cmc:webhooks:enabled', DEFAULTS.webhooks.enabled) === true,
@@ -131,6 +139,8 @@ export async function createContext (options: CmcRelationshipsOptions): Promise<
     isScheduler: options.isScheduler ?? (() => isSchedulerWorker()),
     logger,
     seen: { activeRelationships: null, cursor: null },
+    grants: new Map(),
+    coreDown: { loggedAt: -Infinity, more: 0 },
     rel: () => { throw new Error('cmc: context not wired'); }
   };
 }
@@ -218,6 +228,67 @@ export function logDetail (e: unknown): string {
   return errorDetail(e, { anyMessage: true });
 }
 
+/**
+ * Why an error is no API answer, when it is none (B-2026-12-07-3): the core restarting, its proxy answering an HTML error
+ * page (lib-js parses every reply as JSON: a `SyntaxError`, its status lost), a 502, 503 or 504, or the core's own
+ * `api-unavailable`. Null: any other error. Never the body. Same rule as hds-reader-engine's `coreUnavailable`.
+ */
+export function coreUnavailable (err: unknown): string | null {
+  let e = err as any;
+  for (let depth = 0; e != null && typeof e === 'object' && depth < 3; depth++, e = e.cause) {
+    const status = [e.status, e.statusCode, e.response?.status].find((v) => typeof v === 'number');
+    if (status === 502 || status === 503 || status === 504) return `HTTP ${status}`;
+    if ((refusalId(e) ?? e.errorObject?.id) === 'api-unavailable') return 'api-unavailable';
+    if (e.name === 'SyntaxError' && typeof e.message === 'string' && e.message.includes('JSON')) return 'not JSON';
+  }
+  return null;
+}
+
+/** One "core unavailable" line at most this often, with the count of the ones it stands for. */
+export const CORE_DOWN_LOG_MS = 60_000;
+
+/**
+ * True when `err` says the core is unavailable (`coreUnavailable`): then one short warning, without the body, at most
+ * once per `CORE_DOWN_LOG_MS` for the whole module, and the caller logs nothing else. The work is retried by its loop's
+ * next run (its usual interval, or the inbox retry list), as before. False: any other error, the caller logs it.
+ */
+export function noteCoreDown (ctx: Ctx, err: unknown, what: string): boolean {
+  const why = coreUnavailable(err);
+  if (why == null) return false;
+  const d = ctx.coreDown;
+  const now = ctx.now();
+  if (now - d.loggedAt >= CORE_DOWN_LOG_MS) {
+    const more = d.more > 0 ? `; ${d.more} more put off since the last line` : '';
+    ctx.logger.warn(`cmc: the core is unavailable (${why}), ${what} put off to its next run${more}`);
+    d.loggedAt = now;
+    d.more = 0;
+  } else {
+    d.more++;
+  }
+  return true;
+}
+
+/** What a grant confirmation holds for: the record's generation and access, and the stored endpoint. */
+function grantKey (entry: Entry): string {
+  return `${entry.record.generation}|${entry.record.relationshipId}|${entry.record.dataGrantAccessId}|${entry.apiEndpoint}`;
+}
+
+/** Remember the grant state `confirm` just read: live (with when), else forgotten (the next poll checks again). */
+export function noteGrant (ctx: Ctx, entry: Entry, state: 'live' | 'gone' | 'unknown'): void {
+  if (state === 'live') ctx.grants.set(entry.userKey, { key: grantKey(entry), at: ctx.now() });
+  else ctx.grants.delete(entry.userKey);
+}
+
+/**
+ * Does a reconciliation poll check this grant (B-2026-12-07-4)? Yes when it was never confirmed live by this worker, when
+ * the record or access changed since (another generation, access id or endpoint), or when the last confirmation is
+ * `grantCheckMs` old. A revoke notice, `ensureLive`, `reportAccessError` and `firstConnectAllowed` always check.
+ */
+export function grantCheckDue (ctx: Ctx, entry: Entry): boolean {
+  const g = ctx.grants.get(entry.userKey);
+  return g == null || g.key !== grantKey(entry) || ctx.now() - g.at >= ctx.o.grantCheckMs;
+}
+
 function asRecord (clientData: Record<string, unknown> | undefined): CmcRelationshipRecord | null {
   const r = clientData?.hdsCmc as CmcRelationshipRecord | undefined;
   return r != null && r.v === 1 && typeof r.generation === 'string' ? r : null;
@@ -244,7 +315,7 @@ export async function listEntries (ctx: Ctx): Promise<Entry[]> {
   const res = await ctx.bridge().api([{
     method: 'events.get', params: { streams: [parent], types: [CREDENTIAL_TYPE], limit: 10000 }
   }]);
-  if (res?.[0]?.error != null) throw new Error(`cmc: listing relationships failed: ${res[0].error.id}`);
+  if (res?.[0]?.error != null) throw Object.assign(new Error(`cmc: listing relationships failed: ${res[0].error.id}`), { id: res[0].error.id });
   const out = new Map<string, Entry>();
   for (const e of res?.[0]?.events ?? []) {
     const rec = asRecord(e.clientData);
