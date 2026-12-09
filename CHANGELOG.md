@@ -4,6 +4,10 @@
 
 ### Security
 
+- Dev dependencies: every glob below 14.0.6 (GHSA-c6wh-w8c3-cv3g, medium; glob 7 under source-licenser and c8 included) and every minimatch from 7 to 11.0.9 lifted by two range overrides; c8's test-exclude to 7.0.2 where it was 6 (it calls glob 7's callback API). Lockfile; nothing shipped changes.
+
+### Security
+
 - Dev dependencies: glob ≥ 14.0.6 and minimatch ≥ 11.0.10 (Dependabot glob GHSA medium, minimatch GHSA medium / low; overrides lift glob 10-13 and minimatch 9-10 where a dev tool still pins them). Lockfile; nothing shipped changes.
 
 ### Security
