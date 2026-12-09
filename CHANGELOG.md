@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-09
+
+### Fixed
+
+- **The inbox monitor (`cmc:inbox:monitor`) is woken by an accept.** It opened `@pryv/monitor`'s scoped subscription
+  (`subscribe` + `notificationsChanged`) on `:_cmc:inbox`, and the core sends a scoped notification only for an event
+  written through its API. An accept never is: the person's core posts it on the capability's responses stream
+  (`:_cmc:_internal:responses:<capId>`, outside the scope), then the bridge's core writes the inbox copy itself
+  (open-pryv.io `handleIncomingAccept`, `mall.events.create`, no notification), and the dispatch's stamps send only the
+  coarse `eventsChanged`, which a connection holding a scope never receives. So the monitor said `connected` and an
+  accept waited for the fallback poll (demo Reader, 2026-12-09: accepted at 16:49:55 UTC, run at 16:56:18). A revoke
+  notice, an API write on the inbox, did wake it. The monitor now subscribes to nothing: it reads the inbox (from where
+  its last read left off) on each coarse `eventsChanged` of the bridge account, the dispatch's `completed` stamp after the
+  inbox copy included, and reports inbox events only. One inbox read (`events.get`, `modifiedSince`) per events change of
+  the bridge account.
+- **`connected` only once the monitor is live**: `open()` resolves after the inbox is read, the socket is open and the
+  core has answered a call on it (the core sets a connection up after socket.io's `connect` and drops a call that comes
+  before; the call is sent again every second, for at most 15 s), then reads what changed meanwhile. A reconnection is
+  reported once the core answers again (then the inbox is read), or as `failed` when it does not. A failed `open()` leaves
+  no socket open.
+
+### Tests
+
+- [CMP] the default monitor against a fake core notifying as open-pryv.io does (API writes: coarse signal to unscoped
+  connections, scoped one to matching scopes; the core's own writes: none; dispatch stamps: coarse only): an accept wakes
+  it once with the inbox copy, a revoke too, other writes are read and not reported; `@pryv/monitor`'s scoped subscription
+  is not woken by the accept (the cause); `open()` waits for the core's answer and the first read, leaves nothing open
+  when it fails; reconnection, transport given up, server close, `close()` during `open()`.
+- [LCMA] / [LCMR] (live, `CMC_LIVE=1`): the monitor is woken by the accept's inbox copy and by the revoke notice; the
+  title says whether the scoped subscription was (demo, 2026-12-09: it was not).
+
 ### Security
 
 - Dev dependencies: every glob below 14.0.6 (GHSA-c6wh-w8c3-cv3g, medium; glob 7 under source-licenser and c8 included) and every minimatch from 7 to 11.0.9 lifted by two range overrides; c8's test-exclude to 7.0.2 where it was 6 (it calls glob 7's callback API). Lockfile; nothing shipped changes.

@@ -285,9 +285,11 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 
 #### The inbox monitor (`cmc:inbox:monitor`)
 
-Off by default: the inbox is read every `intervalS`. On, the scheduler worker opens one `pryv.Monitor` (socket.io, on a
-connection of its own) on the bridge account's `:_cmc:inbox`, and a change runs the same inbox loop (`cmc:inbox-push` in
-telemetry, `cmc:inbox-poll` for the timer's runs). The loop reads `lagS` behind now, so a change is run once it is `lagS`
+Off by default: the inbox is read every `intervalS`. On, the scheduler worker opens one `pryv.Monitor` on the bridge
+account's `:_cmc:inbox`, woken by the core's `eventsChanged` over socket.io (on a connection of its own), and an inbox
+event runs the same inbox loop (`cmc:inbox-push` in telemetry, `cmc:inbox-poll` for the timer's runs). Not a scoped
+subscription: the core writes an accept's inbox copy itself and notifies no scope of it, so each events change of the
+bridge account is one inbox read (`modifiedSince`). `connected` once the core has answered on the socket. The loop reads `lagS` behind now, so a change is run once it is `lagS`
 old, then after `debounceMs`; never two runs at once (a change during a run makes one more run after it). The poll stays
 as a safety net: every `fallbackS` while subscribed, every `intervalS` while not. One line on each connect, disconnect
 and failed opening (never the endpoint); a monitor that could not open, or that its transport gave up, is opened again

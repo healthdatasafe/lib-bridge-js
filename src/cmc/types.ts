@@ -283,7 +283,7 @@ export interface CmcRelationshipsOptions {
 }
 
 /**
- * `cmc:inbox:monitor` (default off): a socket.io subscription on the bridge account's inbox. A change runs the inbox once
+ * `cmc:inbox:monitor` (default off): the bridge account's inbox watched over socket.io. A change runs the inbox once
  * it is `lagS` old (the poll's own read, debounced); the poll stays as a safety net, every `fallbackS` while subscribed and
  * every `intervalS` while not.
  */
@@ -306,16 +306,22 @@ export interface InboxMonitorHandlers {
   change (event: { id?: string; time?: number }): void;
   /** The socket dropped; its transport reconnects on its own. `reason`: socket.io's code (e.g. `transport close`). */
   disconnected (reason: string): void;
-  /** Back after `disconnected`, subscribed again. */
+  /** Back after `disconnected`: the core answers again, so its notifications reach the monitor. */
   reconnected (): void;
-  /** The transport gave up or the server closed it: the module closes this monitor and opens another later. */
+  /**
+   * The transport gave up, the server closed it, or the core did not answer after a reconnection: the module closes
+   * this monitor and opens another later.
+   */
   failed (err: unknown): void;
   /** Any other error (a catch-up read that failed); the monitor stays open. */
   error (err: unknown): void;
 }
 
 export interface InboxMonitor {
-  /** Resolves once subscribed; rejects when it could not be. */
+  /**
+   * Resolves once live: the inbox read, the socket open and answered by the core (so a change made from then on wakes
+   * it). Rejects when it could not be; nothing is left open then.
+   */
   open (): Promise<void>;
   /** Idempotent. */
   close (): void;
