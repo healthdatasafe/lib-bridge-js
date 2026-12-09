@@ -6,7 +6,7 @@ import { cmc, cmcDocuments, cmcScope, cmcFormSpec, type FormSpec } from 'hds-lib
 import { readAccessInfo } from '../lib/grantState.ts';
 import {
   CmcRelationshipError, getEntry, saveEntry, listEntries, withLease, nowS, record, recordError, logDetail, errorDetail,
-  type Ctx, type Entry
+  noteCoreDown, type Ctx, type Entry
 } from './context.ts';
 import type { PendingScopeRequest, ScopeOptions, ScopePermission } from './types.ts';
 import { logKey } from './logKey.ts';
@@ -193,7 +193,7 @@ export async function scopeTick (ctx: Ctx): Promise<void> {
     try {
       await checkAnswer(ctx, entry);
     } catch (e) {
-      ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: answer check failed: ${logDetail(e)}`);
+      if (!noteCoreDown(ctx, e, 'a scope answer check')) ctx.logger.warn(`cmc scope ${logKey(entry.userKey)}: answer check failed: ${logDetail(e)}`);
     }
   }
 }

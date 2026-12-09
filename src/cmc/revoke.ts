@@ -11,7 +11,7 @@ import { deleteCredentialFromBridgeAccount } from '../methods/user.ts';
 import { cacheDel } from '../lib/cache.ts';
 import {
   getEntry, listEntries, withLease, hostAllowed, againKey, forgetHook, record, recordError, errorDetail, accessBase,
-  type Ctx, type Entry
+  noteGrant, type Ctx, type Entry
 } from './context.ts';
 import { publishStatus } from './status.ts';
 import type { EndReason } from './types.ts';
@@ -45,6 +45,7 @@ export async function teardownLocked (ctx: Ctx, userKey: string, generation: str
  */
 export async function confirm (ctx: Ctx, entry: Entry): Promise<{ state: 'live' | 'gone' | 'unknown', result: TeardownResult | 'busy' | null }> {
   const state = await grantState(ctx.connectionFor(entry.apiEndpoint));
+  noteGrant(ctx, entry, state);
   if (state !== 'gone') return { state, result: null };
   const started = ctx.now();
   const res = await withLease(ctx, entry.userKey, () => teardownLocked(ctx, entry.userKey, entry.record.generation, 'grant-gone'), ctx.o.leaseTtlMs);

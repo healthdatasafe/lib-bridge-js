@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-09
+
+### Changed
+
+- **A CMC reconciliation poll reads the relationship record once and checks the grant at most every
+  `cmc:reconcile:grantCheckS`** (default 300 s, option `reconcile.grantCheckS`; B-2026-12-07-4). The tick's list hands each
+  entry on, so `reconcileOne` reads no record before its dispatch, which reads it once, under the lease (the record
+  `onChange` gets). The grant is checked on access-info when this worker never confirmed it live, when the record or its
+  access changed (another generation, access id or endpoint), or when the last confirmation is `grantCheckS` old; `0`
+  checks on every poll, as before. Per relationship and poll: 2 record reads and 1 access-info before, 1 record read
+  (plus the tick's one list, shared) and 1 access-info every `grantCheckS` now. A Reader engine on demo at a 15 s
+  interval with 14 relationships: about 116 bridge-account and 56 person-account requests a minute before, about 60 and
+  3 now. A bridge whose interval is `grantCheckS` or longer (the default 900 s) still checks on every poll.
+  - **Revocation detection bound:** unchanged for an inbox revoke notice (confirmed at once, read within
+    `cmc:inbox:intervalS` + `cmc:inbox:lagS`), for `ensureLive`, `reportAccessError` and `firstConnectAllowed` (they
+    always check) and for an access error the plugin reports. A revocation with none of these (an expiry, a lost
+    notice) is now seen within `grantCheckS` + `cmc:reconcile:intervalS` (default 300 + 900 s; at a 15 s interval,
+    315 s), against `cmc:reconcile:intervalS` before. A `poll` dispatch's grant was confirmed live within the last
+    `grantCheckS`, not necessarily on that poll.
+- **`cmc inbox: slow poll <ms> ms (state …, read …, persist …; <n> new)`** at info, only for a poll over 1 s
+  (`SLOW_POLL_MS`): the time of each step (cursor read, inbox pages, retries, arrivals, cursor write), to tell a slow core
+  call from time lost between calls (B-2026-12-08-2).
+
+### Fixed
+
+- **A core restarting is one short warning, never a JSON parse error per relationship** (B-2026-12-07-3). A reply that
+  is no API answer (an HTML error page from the proxy, which lib-js reads as a `SyntaxError`; a 502, 503 or 504; the core's
+  own `api-unavailable`) is "core unavailable" (`coreUnavailable`, the rule hds-reader-engine applies): the CMC loops
+  (inbox, scope answers, reconciliation, a webhook dispatch, an inbox arrival) log
+  `cmc: the core is unavailable (<why>), <what> put off to its next run` at most once a minute for the whole module, with
+  the count of the others since the last line, and never the body. The work is retried as before (the loop's next run,
+  the inbox retry list). A core restart had logged 11 `cmc reconcile <key>: SyntaxError … "<!DOCTYPE"` lines, 2 `cmc
+  inbox` and 2 `cmc reconcile`.
+
+### Tests
+
+- [CMQA-F]: one record read per poll and the grant check skipped while unchanged, then due after `grantCheckS` (a
+  revocation without notice torn down) or at once on a new record; `ensureLive` always checks; `grantCheckS: 0`;
+  `coreUnavailable`; an HTML 502 page during reconciliation, an inbox arrival and the inbox loop: one short line, no
+  `SyntaxError`, no body; the slow-poll line.
+
 ## [0.27.0] - 2026-12-07
 
 ### Changed

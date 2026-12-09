@@ -268,6 +268,7 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:inbox:initialCursor` | `inbox.initialCursor` | `null` | Pryv seconds where a first run starts reading the inbox (set by a migration) |
 | `cmc:scope:pollIntervalS` | `scope.pollIntervalS` | `60` | scope-answer poll interval |
 | `cmc:reconcile:intervalS` | `reconcile.intervalS` | `900` | reconciliation interval |
+| `cmc:reconcile:grantCheckS` | `reconcile.grantCheckS` | `300` | a poll checks the grant on access-info at most this often, unless the record or its access changed (`0`: every poll). A revocation with no inbox notice and no access error is seen within `grantCheckS` + `intervalS` |
 | `cmc:leaseTtlMs` | `leaseTtlMs` | `60000` | relationship lease TTL |
 | `cmc:webhooks:enabled` | `webhooks.enabled` | `false` | webhooks on (needs a public `publicBaseUrl`) |
 | `cmc:webhooks:publicBaseUrl` | `webhooks.publicBaseUrl` | `null` | public base URL of the bridge for webhooks |

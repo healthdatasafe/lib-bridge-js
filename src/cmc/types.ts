@@ -252,7 +252,12 @@ export interface CmcRelationshipsOptions {
   invite?: { expiresInSeconds?: number; features?: { chat?: boolean; systemMessaging?: boolean }; displayName?: string; profileEndpoint?: string | null };
   inbox?: { intervalS?: number; lagS?: number; initialCursor?: number | null };
   scope?: { pollIntervalS?: number };
-  reconcile?: { intervalS?: number };
+  /**
+   * `cmc:reconcile:*`. `grantCheckS` (default 300): a poll checks the grant on access-info at most this often, unless the
+   * record or its access changed; 0 checks on every poll. A revocation without an inbox notice or an access error is
+   * then seen within `grantCheckS` + `intervalS`.
+   */
+  reconcile?: { intervalS?: number; grantCheckS?: number };
   leaseTtlMs?: number;
   webhooks?: { enabled?: boolean; publicBaseUrl?: string | null };
   /** `service:apiEndpointHostPattern` (anchored at the end). Null rejects every accept. */

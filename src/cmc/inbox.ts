@@ -11,7 +11,7 @@
  */
 import { SyncStateStore } from '../lib/syncState.ts';
 import { getCmcStreamId } from '../lib/bridgeAccount.ts';
-import { nowS, recordError, record, logDetail, type Ctx } from './context.ts';
+import { nowS, recordError, record, logDetail, noteCoreDown, type Ctx } from './context.ts';
 import { processAccept, type ArrivalOutcome } from './accept.ts';
 import { processRevokeNotice } from './revoke.ts';
 
@@ -48,7 +48,7 @@ async function processArrival (ctx: Ctx, event: any): Promise<ArrivalOutcome> {
     if (event.type === REVOKE) return await processRevokeNotice(ctx, event);
     return 'skip';
   } catch (e) {
-    ctx.logger.warn(`cmc inbox: arrival ${event.id} failed, will retry: ${logDetail(e)}`);
+    if (!noteCoreDown(ctx, e, 'an inbox arrival')) ctx.logger.warn(`cmc inbox: arrival ${event.id} failed, will retry: ${logDetail(e)}`);
     return 'retry';
   }
 }
@@ -63,13 +63,28 @@ function scheduleRetry (ctx: Ctx, state: InboxState, id: string, attempts: numbe
   recordError('cmc_inbox_retry');
 }
 
+/** A poll this long (ms) is logged at info with the time of each of its steps (B-2026-12-08-2); a faster one says nothing. */
+export const SLOW_POLL_MS = 1000;
+
 export async function inboxTick (ctx: Ctx): Promise<void> {
   const started = ctx.now();
+  // per-step wall time (ms) and count, for the slow-poll line only
+  const steps: Record<string, { ms: number, n: number }> = {};
+  const timed = async <T>(step: string, fn: () => Promise<T>): Promise<T> => {
+    const t0 = ctx.now();
+    try {
+      return await fn();
+    } finally {
+      const s = steps[step] ?? (steps[step] = { ms: 0, n: 0 });
+      s.ms += ctx.now() - t0;
+      s.n++;
+    }
+  };
   const store = inboxStore(ctx);
-  const stored = await store.get(INBOX_STATE_KEY);
+  const stored = await timed('state', () => store.get(INBOX_STATE_KEY));
   const state: InboxState = { cursor: ctx.o.inbox.initialCursor ?? 0, overlapIds: [], retry: [], ...(stored ?? {}) };
   const persist = async (): Promise<void> => {
-    if (await store.patch(INBOX_STATE_KEY, state) == null) throw new Error('cmc inbox: cursor write failed');
+    if (await timed('persist', () => store.patch(INBOX_STATE_KEY, state)) == null) throw new Error('cmc inbox: cursor write failed');
     ctx.seen.cursor = state.cursor;
   };
   const bridge = ctx.bridge();
@@ -79,10 +94,10 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
   if (due.length > 0) {
     state.retry = state.retry.filter(r => r.notBefore > nowS(ctx));
     for (const r of due) {
-      const got = await bridge.api([{ method: 'events.getOne', params: { id: r.id } }]);
+      const got = await timed('retry-read', () => bridge.api([{ method: 'events.getOne', params: { id: r.id } }]));
       if (got?.[0]?.error?.id === 'unknown-resource') continue;
       const event = got?.[0]?.event;
-      const outcome = event == null ? 'retry' : await processArrival(ctx, event);
+      const outcome = event == null ? 'retry' : await timed('arrival', () => processArrival(ctx, event));
       if (outcome === 'retry') scheduleRetry(ctx, state, r.id, r.attempts);
     }
     await persist();
@@ -94,11 +109,11 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
   let drained = false;
   for (;;) {
     if (state.cursor > toTime) { drained = true; break; }
-    const res = await bridge.api([{
+    const res = await timed('read', () => bridge.api([{
       method: 'events.get',
       params: { streams: [':_cmc:inbox'], types: [ACCEPT, REVOKE], fromTime: state.cursor, toTime, sortAscending: true, limit: PAGE_LIMIT }
-    }]);
-    if (res?.[0]?.error != null) throw new Error(`cmc inbox: read failed: ${res[0].error.id}`);
+    }]));
+    if (res?.[0]?.error != null) throw Object.assign(new Error(`cmc inbox: read failed: ${res[0].error.id}`), { id: res[0].error.id });
     const events: any[] = res?.[0]?.events ?? [];
     if (events.length === 0) { drained = true; break; }
     const seen = new Set(state.overlapIds);
@@ -107,7 +122,7 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
     for (const event of events) {
       if (seen.has(event.id) || queued.has(event.id)) continue;
       pageFresh++;
-      if (await processArrival(ctx, event) === 'retry') scheduleRetry(ctx, state, event.id, 0);
+      if (await timed('arrival', () => processArrival(ctx, event)) === 'retry') scheduleRetry(ctx, state, event.id, 0);
     }
     fresh += pageFresh;
     const last = events[events.length - 1].time as number;
@@ -135,4 +150,10 @@ export async function inboxTick (ctx: Ctx): Promise<void> {
   }
   ctx.seen.cursor = idle ? Math.max(state.cursor, toTime) : state.cursor;
   record('cmc:inbox-poll', '2xx', started, ctx);
+  const total = ctx.now() - started;
+  if (total >= SLOW_POLL_MS) {
+    // the steps' sum short of the total is time spent between them (this worker's event loop)
+    const parts = Object.entries(steps).map(([k, s]) => `${k} ${Math.round(s.ms)}${s.n > 1 ? `/${s.n}` : ''}`).join(', ');
+    ctx.logger.info(`cmc inbox: slow poll ${Math.round(total)} ms (${parts}; ${fresh} new)`);
+  }
 }
