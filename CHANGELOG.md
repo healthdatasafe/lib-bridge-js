@@ -4,6 +4,10 @@
 
 ### Security
 
+- Dev dependencies: glob ≥ 14.0.6 and minimatch ≥ 11.0.10 (Dependabot glob GHSA medium, minimatch GHSA medium / low; overrides lift glob 10-13 and minimatch 9-10 where a dev tool still pins them). Lockfile; nothing shipped changes.
+
+### Security
+
 - `ws` ≥ 8.23.0 through an `engine.io-client` override (GHSA-37g9-w4hg-h9qr, high; hds-lib → @pryv/socket.io → engine.io-client pins `~8.21.0`, B-2026-12-03-2). Lockfile only; a browser bundle uses the native WebSocket, so nothing shipped changes.
 
 ## [0.31.0] - 2026-12-09
