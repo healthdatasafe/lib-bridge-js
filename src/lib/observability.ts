@@ -43,7 +43,7 @@ export type CmcMethodId = (typeof CMC_METHOD_IDS)[number];
 export const CMC_ERROR_CODES = [
   'cmc_accept_unknown_invite', 'cmc_accept_wrong_person', 'cmc_accept_host', 'cmc_accept_key',
   'cmc_scope_request_open', 'cmc_webhook_reactivated', 'cmc_webhook_recreated', 'cmc_inbox_retry',
-  'cmc_revoke_confirmed', 'cmc_dispatch_coalesced'
+  'cmc_revoke_confirmed', 'cmc_dispatch_coalesced', 'cmc_webhook_moved'
 ] as const;
 export type CmcErrorCode = (typeof CMC_ERROR_CODES)[number];
 

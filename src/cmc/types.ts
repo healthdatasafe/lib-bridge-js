@@ -260,9 +260,10 @@ export interface CmcRelationshipsOptions {
   /**
    * `cmc:reconcile:*`. `grantCheckS` (default 300): a poll checks the grant on access-info at most this often, unless the
    * record or its access changed; 0 checks on every poll. A revocation without an inbox notice or an access error is
-   * then seen within `grantCheckS` + `intervalS`.
+   * then seen within `grantCheckS` + `intervalS`. `startS` (default 10): the first reconciliation runs this long after
+   * `start()` on the scheduler, spread over at most `RECONCILE_START_SPREAD_MS`; negative: none before `intervalS`.
    */
-  reconcile?: { intervalS?: number; grantCheckS?: number };
+  reconcile?: { intervalS?: number; grantCheckS?: number; startS?: number };
   leaseTtlMs?: number;
   webhooks?: { enabled?: boolean; publicBaseUrl?: string | null };
   /** `service:apiEndpointHostPattern` (anchored at the end). Null rejects every accept. */

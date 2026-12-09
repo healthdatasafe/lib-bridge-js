@@ -35,6 +35,8 @@ describe('[CLC] network code of a failed call in CMC logs', () => {
     assert.equal(errorMessage(new TypeError('fetch failed', { cause: { code: 'EAI_AGAIN' } })), 'fetch failed (EAI_AGAIN)');
     assert.equal(errorMessage(new Error('x', { cause: { code: 42 } })), 'x');
     assert.equal(errorMessage(new Error('x', { cause: 'y' })), 'x');
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    assert.equal(errorMessage(new TypeError('fetch failed', { cause: new AggregateError([refused, refused]) })), 'fetch failed (ECONNREFUSED)');
     assert.equal(errorMessage(new Error('x')), 'x');
     assert.equal(errorMessage('boom'), 'boom');
     assert.equal(errorMessage(null), 'null');

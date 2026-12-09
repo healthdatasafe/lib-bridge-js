@@ -25,6 +25,13 @@ import { logKey } from './logKey.ts';
 const { getConfig } = boiler;
 
 const SCOPE_PROBE_MS = 60_000;
+/**
+ * The reconciliation at start is spread over this, or `RECONCILE_START_STEP_MS` per relationship when longer, never over
+ * more than the period: at most 4 polls a second (each with a grant check and `onChange`, the grant checks being
+ * forgotten by a restart).
+ */
+export const RECONCILE_START_SPREAD_MS = 60_000;
+export const RECONCILE_START_STEP_MS = 250;
 
 function deepFreeze<T> (o: T): T {
   if (o != null && typeof o === 'object') {
@@ -98,13 +105,16 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
   };
 
   /**
-   * Each relationship at its own offset, spread over the period. The listed entry is handed on: `reconcileOne` reads no
-   * record before its dispatch (B-2026-12-07-4).
+   * Each relationship at its own offset, spread over the period (`atStart`: see `RECONCILE_START_SPREAD_MS`). The listed
+   * entry is handed on: `reconcileOne` reads no record before its dispatch (B-2026-12-07-4).
    */
-  const reconcileTick = async (): Promise<void> => {
+  const reconcileTick = async (atStart = false): Promise<void> => {
     const ctx = await getCtx();
     const entries = await listEntries(ctx);
-    const step = entries.length > 0 ? ctx.o.reconcileMs / entries.length : 0;
+    const spreadMs = atStart
+      ? Math.min(ctx.o.reconcileMs, Math.max(RECONCILE_START_SPREAD_MS, entries.length * RECONCILE_START_STEP_MS))
+      : ctx.o.reconcileMs;
+    const step = entries.length > 0 ? spreadMs / entries.length : 0;
     entries.forEach((e, i) => later(Math.floor(i * step), () => {
       reconcileOne(ctx, e.userKey, e).catch(err => {
         if (!noteCoreDown(ctx, err, 'reconciliation')) ctx.logger.warn(`cmc reconcile ${logKey(e.userKey)}: ${logDetail(err)}`);
@@ -171,13 +181,32 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
         run: (method) => inboxTick(ctx, method)
       };
       inboxLoop = inbox;
+      let startPass = false;
+      const reconcile: Loop = {
+        name: 'reconcile',
+        everyMs: () => ctx.o.reconcileMs,
+        run: () => {
+          const atStart = startPass;
+          startPass = false;
+          return reconcileTick(atStart);
+        }
+      };
       loops.push(
         inbox,
         { name: 'scope', everyMs: () => ctx.o.scopePollMs, run: () => scopeTick(ctx) },
-        { name: 'reconcile', everyMs: () => ctx.o.reconcileMs, run: reconcileTick }
+        reconcile
       );
       for (const loop of loops) arm(ctx, loop);
       runLoop(ctx, inbox); // catch up on the inbox right away
+      // B-2026-12-09-4: one reconciliation soon after start, so a relationship's missing or inactive webhook and its
+      // first poll do not wait a whole period (15 to 30 min with webhooks on)
+      if (ctx.o.reconcileStartMs != null) {
+        later(ctx.o.reconcileStartMs, () => {
+          if (!started) return;
+          startPass = true;
+          runLoop(ctx, reconcile);
+        });
+      }
       if (ctx.o.inbox.monitor.enabled) {
         watch = startInboxWatch(ctx, options.inboxMonitorFactory ?? pryvInboxMonitor, {
           push: () => { if (started) runLoop(ctx, inbox, true); },

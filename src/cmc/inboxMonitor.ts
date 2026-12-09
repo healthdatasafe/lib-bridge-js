@@ -157,7 +157,8 @@ export function startInboxWatch (
   const retryLater = (err: unknown, what: string): void => {
     const delay = retryMs;
     retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
-    const why = coreUnavailable(err) != null ? `the core is unavailable (${coreUnavailable(err)})` : logDetail(err);
+    const down = coreUnavailable(err);
+    const why = down != null ? `the core is unavailable (${down})` : logDetail(err);
     const line = `cmc inbox: monitor ${what} (${why}), polling every ${intervalS} s, next try in ${delay >= 1000 ? `${Math.round(delay / 1000)} s` : `${delay} ms`}`;
     if (state === 'connected') setState('disconnected', line);
     else ctx.logger.warn(line);

@@ -162,7 +162,7 @@ describe('[OBSC] closed sets: CMC ids, plugin extras, bridgeTelemetry', () => {
     assert.deepEqual(methods, ['GET /status', ...CMC_METHOD_IDS, 'mira:sync']);
     for (const c of ['UNAUTHORIZED', 'INTERNAL_ERROR', ...CMC_ERROR_CODES, 'mira_rate_limited']) assert.ok(errorCodes.includes(c), c);
     assert.equal(CMC_METHOD_IDS.length, 7);
-    assert.equal(CMC_ERROR_CODES.length, 10);
+    assert.equal(CMC_ERROR_CODES.length, 11);
     assert.deepEqual(allowList(['GET /status']).methods, ['GET /status', ...CMC_METHOD_IDS], 'no extras');
   });
 

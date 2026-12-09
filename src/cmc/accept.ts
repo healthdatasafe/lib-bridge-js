@@ -15,7 +15,7 @@ import {
   type Ctx, type Entry
 } from './context.ts';
 import { teardownLocked } from './revoke.ts';
-import { createWebhook } from './webhook.ts';
+import { createWebhook, saveWithWebhook } from './webhook.ts';
 import { dataPermissions } from './scope.ts';
 import { publishStatus, sendAlert } from './status.ts';
 import type { CmcRelationshipRecord } from './types.ts';
@@ -168,7 +168,14 @@ async function store (ctx: Ctx, userKey: string, event: any, v: Verified): Promi
   // connected at the arrival's time: a replay cannot revive a disconnected status
   await publishStatus(ctx, entry, { kind: 'connected', at: acceptedAt });
   await createWebhook(ctx, entry);
-  if (entry.record.webhook != null) await saveEntry(entry);
+  if (entry.record.webhook != null) {
+    try {
+      await saveWithWebhook(ctx, entry, null);
+    } catch (e) {
+      // the new webhook is deleted (no orphan on her account); reconciliation makes it again, onAccepted still runs now
+      ctx.logger.warn(`cmc accept ${logKey(userKey)}: saving the webhook failed, reconciliation retries: ${logDetail(e)}`);
+    }
+  }
 
   if (ctx.hooks.onAccepted != null) {
     try {

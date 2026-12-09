@@ -58,7 +58,7 @@ describe('[CMC] CMC relationship module', function () {
     for (const m of telemetry.allMethods) assert.ok((CMC_METHOD_IDS as readonly string[]).includes(m), m);
     for (const c of telemetry.allErrors) assert.ok((CMC_ERROR_CODES as readonly string[]).includes(c), c);
     for (const c of ['cmc_accept_host', 'cmc_accept_unknown_invite', 'cmc_accept_wrong_person', 'cmc_inbox_retry', 'cmc_revoke_confirmed',
-      'cmc_scope_request_open', 'cmc_webhook_reactivated', 'cmc_webhook_recreated', 'cmc_dispatch_coalesced']) {
+      'cmc_scope_request_open', 'cmc_webhook_reactivated', 'cmc_webhook_recreated', 'cmc_dispatch_coalesced', 'cmc_webhook_moved']) {
       assert.ok(telemetry.allErrors.includes(c), `${c} exercised`);
     }
   });
@@ -1438,6 +1438,85 @@ describe('[CMC] CMC relationship module', function () {
       await t.reconcileOne(KEY('alice'));
       assert.deepEqual(calls.accepted.map(c => c.replaced), [false]);
       assert.equal((await cmcRel.get(KEY('alice')))!.record.acceptHookDone, true);
+    });
+
+    it('[CMWG] B-2026-12-09-5: a changed publicBaseUrl moves the webhook: a new one at the new URL, the old one deleted after the save', async () => {
+      const a = await connect('alice');
+      await t.inboxTick();
+      const first = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      await cmcRel.stop();
+      make({ webhooks: { enabled: true, publicBaseUrl: 'https://moved.datasafe.test' }, isScheduler: () => false });
+      telemetry.errors.length = 0;
+      let failCreate = true;
+      const realApi = a.grant.api.bind(a.grant);
+      a.grant.api = async (cs: any[]) => failCreate && cs[0].method === 'webhooks.create' ? [{ error: { id: 'unexpected-error' } }] : realApi(cs);
+      await t.reconcileOne(KEY('alice'));
+      assert.deepEqual((await cmcRel.get(KEY('alice')))!.record.webhook, first, 'creation failed: the old webhook stays');
+      assert.ok(a.grant.webhooks.has(first.id));
+      failCreate = false;
+      await t.reconcileOne(KEY('alice'));
+      const second = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      assert.notEqual(second.id, first.id);
+      assert.equal(a.grant.webhooks.get(second.id)!.url, `https://moved.datasafe.test/cmc/hook/${second.hookId}`);
+      assert.equal(a.grant.webhooks.has(first.id), false, 'the old webhook is deleted');
+      assert.deepEqual([...a.grant.webhooks.keys()], [second.id]);
+      assert.deepEqual(telemetry.errors, ['cmc_webhook_moved']);
+      await t.reconcileOne(KEY('alice'));
+      assert.equal((await cmcRel.get(KEY('alice')))!.record.webhook!.id, second.id, 'at the right URL: left alone');
+    });
+
+    it('[CMWH] B-2026-12-09-6: a record save that fails after webhooks.create deletes the new webhook, at accept and at reconciliation', async () => {
+      const a = await connect('alice');
+      let failSave = true;
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => failSave && cs[0].method === 'events.update' && cs[0].params.update?.clientData?.hdsCmc?.webhook != null
+        ? [{ error: { id: 'unexpected-error' } }]
+        : realApi(cs);
+      await t.inboxTick();
+      assert.equal(a.grant.webhooks.size, 0, 'no webhook left that no record holds');
+      assert.equal((await cmcRel.get(KEY('alice')))!.record.webhook, null);
+      assert.equal(calls.accepted.length, 1, 'onAccepted still runs at accept');
+      await assert.rejects(() => t.reconcileOne(KEY('alice')));
+      assert.equal(a.grant.webhooks.size, 0, 'reconciliation: the same');
+      assert.equal((await cmcRel.get(KEY('alice')))!.record.webhook, null);
+      failSave = false;
+      await t.reconcileOne(KEY('alice'));
+      const rec = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      assert.deepEqual([...a.grant.webhooks.keys()], [rec.id], 'created once the save works, one webhook only');
+    });
+
+    it('[CMWI] B-2026-12-09-4: on the scheduler, a reconciliation runs reconcile.startS after start (webhook made, first poll); negative: none', async () => {
+      const a = await connect('alice');
+      await t.inboxTick();
+      a.grant.webhooks.clear();
+      await cmcRel.stop();
+      calls.change.length = 0;
+      assert.equal((await t.ctx()).o.reconcileStartMs, 10_000, 'default 10 s');
+      make({ webhooks: { enabled: true, publicBaseUrl: 'https://bridge.datasafe.test' }, isScheduler: () => true, reconcile: { startS: -1 } });
+      assert.equal((await t.ctx()).o.reconcileStartMs, null);
+      await cmcRel.start(express());
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.equal(a.grant.webhooks.size, 0, 'startS < 0: nothing before intervalS');
+      assert.equal(calls.change.length, 0);
+      await cmcRel.stop();
+      make({ webhooks: { enabled: true, publicBaseUrl: 'https://bridge.datasafe.test' }, isScheduler: () => true, reconcile: { startS: 0 } });
+      await cmcRel.start(express());
+      for (let i = 0; i < 100 && calls.change.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.equal(a.grant.webhooks.size, 1, 'the missing webhook is made at start');
+      assert.deepEqual(calls.change.map(c => [c.userKey, c.reason]), [[KEY('alice'), 'poll']]);
+    });
+
+    it('[CMWJ] before a creation, the grant\'s webhooks no record holds are deleted (lost reply, failed delete; the core caps them at 10)', async () => {
+      const a = await connect('alice');
+      await t.inboxTick();
+      const first = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      a.grant.webhooks.set('stray', { id: 'stray', url: `https://bridge.datasafe.test/cmc/hook/${'c'.repeat(32)}`, scopes: {}, state: 'active' });
+      await t.reconcileOne(KEY('alice'));
+      assert.ok(a.grant.webhooks.has('stray'), 'no creation, no sweep: a poll costs no list');
+      a.grant.webhooks.delete(first.id);
+      await t.reconcileOne(KEY('alice'));
+      const second = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+      assert.deepEqual([...a.grant.webhooks.keys()], [second.id], 'the stray is gone, the new one only');
     });
   });
 });
