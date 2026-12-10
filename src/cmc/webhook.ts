@@ -121,10 +121,25 @@ async function lookupHook (ctx: Ctx, hookId: string): Promise<string | null> {
   return null;
 }
 
-/** `POST /cmc/hook/:hookId`, mounted by `start(app)` only with webhooks on. */
-export function mountWebhookRoute (ctx: Ctx, app: Application): void {
+/** What the route asks its module: whether it runs (`live`), and where to hand the dispatch it starts (`track`). */
+export interface WebhookRouteGate {
+  live: () => boolean;
+  track: (dispatching: Promise<unknown>) => void;
+}
+
+/**
+ * `POST /cmc/hook/:hookId`, mounted by `start(app)` only with webhooks on, once per app (B-2026-12-10-1): Express cannot
+ * unmount a route, so a stopped module's route stays and answers 503 without a lookup or a dispatch (the core tries again,
+ * the live module or the reconciliation poll catches up); a start on the same app makes it live again, never mounts twice.
+ */
+export function mountWebhookRoute (ctx: Ctx, app: Application, gate: WebhookRouteGate): void {
   app.post('/cmc/hook/:hookId', express.json({ limit: '64kb' }), async (req: Request, res: Response) => {
     const started = ctx.now();
+    if (!gate.live()) {
+      record('cmc:webhook', '5xx', started, ctx);
+      res.status(503).json({ ok: false });
+      return;
+    }
     const hookId = String(req.params.hookId ?? '');
     let userKey: string | null = null;
     try {
@@ -140,13 +155,18 @@ export function mountWebhookRoute (ctx: Ctx, app: Application): void {
       res.status(404).json({ ok: false });
       return;
     }
+    if (!gate.live()) { // stopped during the lookup
+      record('cmc:webhook', '5xx', started, ctx);
+      res.status(503).json({ ok: false });
+      return;
+    }
     res.status(200).json({ ok: true });
     record('cmc:webhook', '2xx', started, ctx);
     const messages = (req.body as { messages?: unknown })?.messages;
     const scopeKeys = Array.isArray(messages) ? messages.filter((m): m is string => typeof m === 'string') : [];
-    dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => {
+    gate.track(dispatch(ctx, userKey, 'webhook', scopeKeys).catch(e => {
       if (!noteCoreDown(ctx, e, 'a webhook dispatch')) ctx.logger.warn(`cmc dispatch ${logKey(userKey)}: ${logDetail(e)}`);
-    });
+    }));
   });
 }
 

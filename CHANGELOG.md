@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.33.3] - 2026-12-10
+
+### Fixed
+
+- **CMC: a stopped module no longer dispatches webhook deliveries, and a restart no longer mounts the route twice**
+  (B-2026-12-10-1). `stop()` left `POST /cmc/hook/:hookId` mounted and dispatching `onChange`, and each `start(app)`
+  mounted it again (the first one answered). Express cannot unmount a route, so it is now mounted once per app and asks
+  its module whether it runs: stopped (or started since on another app), it answers **503** without a lookup or a
+  dispatch, so the core tries again and the live module or the reconciliation poll catches up. A start on the same app
+  makes it live again. `stop()` also waits for the webhook dispatches already running, as it waits for the loops.
+
+### Tests
+
+- [CMWK1] stopped: 503, no dispatch; start/stop/start on the same app: one route, one dispatch per delivery; started on
+  another app: the first app's route stays shut. [CMWK2] `stop()` waits for a webhook dispatch running.
+
 ## [0.33.2] - 2026-12-10
 
 ### Fixed

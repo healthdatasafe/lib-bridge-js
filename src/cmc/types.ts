@@ -216,8 +216,9 @@ export interface CreateInviteResult {
 }
 
 export interface CmcRelationships {
-  /** Mounts `/cmc/hook/:hookId` (webhooks on) and starts the loops (scheduler worker). */
+  /** Mounts `/cmc/hook/:hookId` (webhooks on; once per app, a restart on the same app reuses it) and starts the loops (scheduler worker). */
   start (app?: Application): Promise<void>;
+  /** Ends the loops and the webhook dispatches running; the route stays mounted and answers 503 until the next `start`. */
   stop (): Promise<void>;
   /**
    * `inboxMonitor`: `off` (option off, or not the scheduler worker), else whether the monitor is subscribed. While it is,

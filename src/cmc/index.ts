@@ -127,6 +127,10 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
   let started = false;
   let inboxLoop: Loop | null = null;
   let watch: InboxWatch | null = null;
+  /** B-2026-12-10-1: the apps the webhook route is mounted on (once each), the one it answers for, its dispatches running. */
+  const routeMounted = new WeakSet<Application>();
+  let routeApp: Application | null = null;
+  const hookDispatches = new Set<Promise<unknown>>();
 
   /** `push`: a run the inbox monitor asked for; one asked for while a run is on runs right after it. */
   const runLoop = (ctx: Ctx, loop: Loop, push = false): void => {
@@ -167,7 +171,14 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       started = true;
       if (ctx.o.webhooks.enabled) {
         if (app == null) throw new Error('cmc: webhooks are enabled, start(app) needs the express app');
-        mountWebhookRoute(ctx, app);
+        routeApp = app;
+        if (!routeMounted.has(app)) {
+          routeMounted.add(app);
+          mountWebhookRoute(ctx, app, {
+            live: () => started && routeApp === app,
+            track: (p) => { hookDispatches.add(p); p.finally(() => hookDispatches.delete(p)).catch(() => {}); }
+          });
+        }
       }
       // every worker answers health: probe until the scope resolves once
       const probe = (): void => {
@@ -228,12 +239,13 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
 
     async stop () {
       started = false;
+      routeApp = null; // the route stays mounted (Express cannot unmount one) and answers 503 until a start
       watch?.stop();
       watch = null;
       for (const loop of loops) if (loop.timer != null) clearInterval(loop.timer);
       for (const t of timers) clearTimeout(t);
       timers.clear();
-      await Promise.allSettled(loops.map(l => l.running).filter(p => p != null));
+      await Promise.allSettled([...loops.map(l => l.running).filter(p => p != null), ...hookDispatches]);
       loops.length = 0;
       inboxLoop = null;
       await settleStatusWrites();
