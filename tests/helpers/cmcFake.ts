@@ -72,7 +72,8 @@ export class FakeBridge {
       return { events: structuredClone(events) };
     }
     if (method === 'events.getOne') {
-      const e = this.events.find(x => x.id === p.id && x.trashed !== true);
+      // as the core: a trashed event is returned, with `trashed: true`
+      const e = this.events.find(x => x.id === p.id);
       return e == null ? { error: { id: 'unknown-resource' } } : { event: structuredClone(e) };
     }
     if (method === 'events.create') {

@@ -1,6 +1,6 @@
 {
   "name": "lib-bridge-js",
-  "version": "0.33.0",
+  "version": "0.33.1",
   "description": "Bridge framework library for HDS partner integrations",
   "type": "module",
   "main": "dist/src/index.js",
@@ -33,7 +33,7 @@
   "dependencies": {
     "backloop.dev": "git+https://github.com/perki/backloop.dev-node.git#v5.2.1",
     "cors": "^2.8.5",
-    "dev-boiler": "github:healthdatasafe/dev-boiler#v1.2.10",
+    "dev-boiler": "github:healthdatasafe/dev-boiler#v1.2.11",
     "express": "^4.19.2",
     "express-promise-router": "^4.1.1",
     "hds-lib": "github:healthdatasafe/hds-lib-js#2.119.0",
