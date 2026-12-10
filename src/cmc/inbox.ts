@@ -175,6 +175,11 @@ export async function inboxTick (ctx: Ctx, method: InboxRunMethod = 'cmc:inbox-p
       const got = await timed('retry-read', () => bridge.api([{ method: 'events.getOne', params: { id: r.id } }]));
       if (got?.[0]?.error?.id === 'unknown-resource') continue;
       const event = got?.[0]?.event;
+      // the core answers a trashed event by id (`trashed: true`): as the fast read, it is not an arrival any more
+      if (event != null && notAnArrival(event)) {
+        ctx.logger.warn(`cmc inbox: arrival ${r.id} dropped after ${r.attempts} attempts: ${event.trashed === true ? 'trashed' : 'not an arrival'}`);
+        continue;
+      }
       const outcome = event == null ? 'retry' : await timed('arrival', () => processArrival(ctx, event));
       if (outcome === 'retry') scheduleRetry(ctx, state, r.id, r.attempts);
       // queued by the fast read, the lagged read may not be past it yet

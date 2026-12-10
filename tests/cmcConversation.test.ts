@@ -54,8 +54,9 @@ class FakePerson {
         return ret('event', structuredClone(e));
       }
       case 'events.getOne': {
+        // as the core: a trashed event is returned, with `trashed: true`
         const e = this.events.get(p.id);
-        if (e == null || e.trashed === true) throw apiError('unknown-resource');
+        if (e == null) throw apiError('unknown-resource');
         if (e.type === 'consent/scope-update-cmc' && e.content.applied == null) {
           e.content = { ...e.content, applied: true, status: 'completed' };
           this.grant = e.content.newPermissions;
@@ -239,6 +240,18 @@ describe('[BCNV] conversation, the bridge\'s side', function () {
     const real = await cv.answerProposedValues(her as any, rel, { about: DOC, candidateIds: ['c1'], action: 'skip' });
     assert.equal(await conv.answerOf(alert(real.answerEventId, 'other')), null);
     assert.equal((await conv.answerOf(alert(real.answerEventId, pvId)))?.content.action, 'skip');
+  });
+
+  it('[BCNV9] a trashed answer, which the core still answers by id (`trashed: true`), resolves to nothing', async () => {
+    const conv = conversation(her.grant);
+    await conv.proposeValues(DOC, [pv('c1')]);
+    const pvId = (await conv.read(DOC)).proposedValues[0]!.item.id;
+    const real = await cv.answerProposedValues(her as any, rel, { about: DOC, candidateIds: ['c1'], action: 'skip' });
+    const alert = { kind: 'answer', direction: 'received', hds: { kind: 'answer', eventId: real.answerEventId, inReplyTo: pvId, about: DOC } } as any;
+    assert.equal((await conv.answerOf(alert))?.content.action, 'skip');
+    await her.apiOne('events.delete', { id: real.answerEventId });
+    assert.equal((await her.apiOne('events.getOne', { id: real.answerEventId }, 'event')).trashed, true, 'the fake answers as the core');
+    assert.equal(await conv.answerOf(alert), null);
   });
 
   it('[BCNV5] not-mine or unshared: every item of the document is deleted, kept-aside ones included', async () => {

@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.33.2] - 2026-12-10
+
+### Fixed
+
+- **CMC inbox: an arrival trashed while it waits on the retry list is dropped, not processed.** The retry re-reads each
+  arrival by id with `events.getOne`, and the core answers a trashed event with the event (`trashed: true`), not
+  `unknown-resource`: an accept or revoke notice trashed meanwhile was still handled. It now gets the same check as the
+  fast read (gone, trashed, or not an accept or revoke on the inbox) and leaves the retry list, with a warning line.
+
+### Tests
+
+- The fake person account of the conversation tests answers `events.getOne` for a trashed event with the event
+  (`trashed: true`), as the core does. [BCNV9] a trashed answer resolves to nothing in `answerOf` (hds-lib's
+  `parseConversationItems` skips trashed events). [CMIE2] the retry drop.
+
 ## [0.33.1] - 2026-12-10
 
 ### Dependencies
