@@ -1786,5 +1786,60 @@ describe('[CMC] CMC relationship module', function () {
       const second = (await cmcRel.get(KEY('alice')))!.record.webhook!;
       assert.deepEqual([...a.grant.webhooks.keys()], [second.id], 'the stray is gone, the new one only');
     });
+
+    describe('[CMWK] B-2026-12-10-1: stop and start on the webhook route', function () {
+      const hookRoutes = (on: express.Application): number =>
+        ((on as any)._router.stack as any[]).filter(l => l.route?.path === '/cmc/hook/:hookId').length;
+      const settle = async (): Promise<void> => {
+        for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 2));
+      };
+
+      it('[CMWK1] a stopped module answers 503 and dispatches nothing; a start on the same app mounts no second route; one dispatch per delivery', async () => {
+        await connect('alice');
+        await t.inboxTick();
+        const { hookId } = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+        const deliver = (on: express.Application, status: number) => request(on).post(`/cmc/hook/${hookId}`).send({ messages: ['inbox'] }).expect(status);
+        await cmcRel.stop();
+        await deliver(app, 503);
+        await settle();
+        assert.equal(calls.change.length, 0, 'stopped: no dispatch');
+        for (let round = 1; round <= 2; round++) {
+          await cmcRel.start(app);
+          assert.equal(hookRoutes(app), 1, `start ${round + 1}: still one route`);
+          await deliver(app, 200);
+          await settle();
+          assert.deepEqual(calls.change.map(c => c.reason), Array(round).fill('webhook'), `restart ${round}: dispatched once`);
+          await cmcRel.stop();
+          await deliver(app, 503);
+          await settle();
+          assert.equal(calls.change.length, round, `stopped again ${round}: no dispatch`);
+        }
+        const other = express();
+        await cmcRel.start(other);
+        await deliver(app, 503); // started on another app: the first one's route stays shut
+        await deliver(other, 200);
+        await settle();
+        assert.equal(calls.change.length, 3);
+      });
+
+      it('[CMWK2] stop waits for a webhook dispatch running', async () => {
+        await connect('alice');
+        await t.inboxTick();
+        const { hookId } = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        hooks.onChange = async (rel, c) => { calls.change.push({ userKey: rel.userKey, ...c }); await gate; };
+        await request(app).post(`/cmc/hook/${hookId}`).send({ messages: ['inbox'] }).expect(200);
+        for (let i = 0; i < 50 && calls.change.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 2));
+        assert.equal(calls.change.length, 1, 'the dispatch runs');
+        let stopped = false;
+        const stopping = cmcRel.stop().then(() => { stopped = true; });
+        await settle();
+        assert.equal(stopped, false, 'the dispatch still runs');
+        release();
+        await stopping;
+        assert.equal(stopped, true);
+      });
+    });
   });
 });
