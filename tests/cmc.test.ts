@@ -616,6 +616,25 @@ describe('[CMC] CMC relationship module', function () {
     assert.deepEqual(state.retry, []);
   });
 
+  it('[CMIE2] an arrival trashed while it waits on the retry list is dropped from it, not processed', async () => {
+    const a = await connect('alice', 5000);
+    a.grant.state = 'unknown';
+    await t.inboxTick();
+    assert.deepEqual(cursorState()?.retry.map((r: any) => [r.id, r.attempts]), [[a.arrival.id, 1]]);
+    bridge.events.find(e => e.id === a.arrival.id)!.trashed = true;
+    a.grant.state = 'live';
+    const ctx = await t.ctx();
+    const lines: string[] = [];
+    ctx.logger.warn = (m: string) => { lines.push(m); };
+    const grantCalls = a.grant.calls.length;
+    clock += 31_000;
+    await t.inboxTick();
+    assert.equal(await getCredentialEvent(KEY('alice')), null, 'not processed');
+    assert.equal(a.grant.calls.length, grantCalls, 'her grant not even read');
+    assert.deepEqual(cursorState()?.retry, []);
+    assert.ok(lines.some(l => l.includes(`arrival ${a.arrival.id} dropped after 1 attempts: trashed`)), lines.join('\n'));
+  });
+
   it('[CMIF] first run starts at inbox.initialCursor', async () => {
     make({ inbox: { initialCursor: 6000 } });
     await connect('alice', 5000);
