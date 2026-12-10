@@ -1822,6 +1822,18 @@ describe('[CMC] CMC relationship module', function () {
         assert.equal(calls.change.length, 3);
       });
 
+      it('[CMWK3] a start without the app refuses and leaves the module stopped, a start with it then runs', async () => {
+        await connect('alice');
+        await t.inboxTick();
+        const { hookId } = (await cmcRel.get(KEY('alice')))!.record.webhook!;
+        await cmcRel.stop();
+        await assert.rejects(cmcRel.start(), /start\(app\) needs the express app/);
+        await cmcRel.start(app);
+        await request(app).post(`/cmc/hook/${hookId}`).send({ messages: ['inbox'] }).expect(200);
+        await settle();
+        assert.deepEqual(calls.change.map(c => c.reason), ['webhook']);
+      });
+
       it('[CMWK2] stop waits for a webhook dispatch running', async () => {
         await connect('alice');
         await t.inboxTick();

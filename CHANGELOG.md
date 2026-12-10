@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.33.4] - 2026-12-10
+
+### Fixed
+
+- **CMC: `start()` without the express app, webhooks enabled, no longer leaves the module marked started.** It threw
+  after setting `started`, so every later `start(app)` returned early and nothing ran. It now throws first.
+
+### Tests
+
+- [CMWK3] a start without the app refuses, then a start with it runs and dispatches.
+
 ## [0.33.3] - 2026-12-10
 
 ### Fixed

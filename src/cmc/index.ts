@@ -168,9 +168,9 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       const config = await getConfig();
       if (config.get('cmc:enabled') !== true) throw new Error('cmc:enabled must be true: the {main}-cmc stream holds the inbox cursor');
       const ctx = await getCtx();
+      if (ctx.o.webhooks.enabled && app == null) throw new Error('cmc: webhooks are enabled, start(app) needs the express app');
       started = true;
-      if (ctx.o.webhooks.enabled) {
-        if (app == null) throw new Error('cmc: webhooks are enabled, start(app) needs the express app');
+      if (ctx.o.webhooks.enabled && app != null) {
         routeApp = app;
         if (!routeMounted.has(app)) {
           routeMounted.add(app);
