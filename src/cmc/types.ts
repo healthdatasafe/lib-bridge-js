@@ -283,9 +283,10 @@ export interface CmcRelationshipsOptions {
 }
 
 /**
- * `cmc:inbox:monitor` (default off): the bridge account's inbox watched over socket.io. A change runs the inbox once
- * it is `lagS` old (the poll's own read, debounced); the poll stays as a safety net, every `fallbackS` while subscribed and
- * every `intervalS` while not.
+ * `cmc:inbox:monitor` (default off): the bridge account's inbox watched over socket.io. A change runs the inbox after
+ * `debounceMs`, which handles the changed event at once (read by id), and again once it is `lagS` old (the poll's own
+ * read, which skips what was handled); the poll stays as a safety net, every `fallbackS` while subscribed and every
+ * `intervalS` while not.
  */
 export interface InboxMonitorOptions {
   enabled?: boolean;
@@ -302,7 +303,7 @@ export interface InboxMonitorScope { streams: string[]; types: string[]; modifie
 
 /** What an inbox monitor tells the module. No handler is called after `close()`. */
 export interface InboxMonitorHandlers {
-  /** An inbox event created or changed (`time`: Pryv seconds). */
+  /** An inbox event created or changed (`time`: Pryv seconds); with its `id`, the next run reads it at once. */
   change (event: { id?: string; time?: number }): void;
   /** The socket dropped; its transport reconnects on its own. `reason`: socket.io's code (e.g. `transport close`). */
   disconnected (reason: string): void;

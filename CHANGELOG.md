@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-10
+
+### Changed
+
+- **With the inbox monitor on, an accept is handled within seconds, not `lagS` later.** The monitor woke at once, but
+  the run it asked for read only the inbox up to now − `lagS` (120 s), so the accept waited `lagS` + `debounceMs` (demo,
+  bridge-mira 1.20.0: inbox copy at 18:08:23, stored at 18:10:25). Each inbox event the monitor reports with an id is now
+  read by id (one `events.getOne` batch) by the next run, after `debounceMs`, and handled at once (the fast read). The
+  lagged cursor read is unchanged and stays the safety net (an event committed late, a change the monitor never saw):
+  it skips what the fast read handled, listed in the inbox state's new `ahead` field (`{ id, time }`, dropped once the
+  cursor is past it; at most 1000, the fast read waits while full). Fast and lagged reads never run at once (the
+  module's loop guard), so one arrival is never handled twice at once. A fast read that cannot decide goes to the retry
+  list as before; one that succeeds on retry before the lagged read reaches it is listed in `ahead` too.
+- **The fast read takes only decisions on settled data.** An accept it would skip or refuse is left to the lagged read
+  (`defer`: no alert, no revoke, no telemetry), and so is a revoke notice whose grant still answers:
+  `processRevokeNotice` now returns `live` for it (final for the lagged read, as before), since the person's core
+  delivers the notice before it deletes the grant. An event behind the cursor is left alone (the lagged read is past
+  it: handled then, or, committed later than `lagS`, not at all, as before).
+- Monitor off: unchanged (no fast read). One extra `events.getOne` batch per push run with new ids.
+- Rolling back to 0.32.x within `lagS` of a fast-handled arrival handles it once more (0.32 ignores `ahead`): a refused
+  accept would then be alerted twice. Forward, the state is read with or without `ahead`.
+
+### Tests
+
+- [CMIJ] the fast read, tick by tick: an accept handled at once, the lagged read skips it (no grant check, no second
+  `cmc:accept`), then forgets it; a refused and a skipped accept deferred to the lagged read (one alert, one revoke);
+  ids left alone (unknown, off the inbox, another type, behind the cursor, at the cursor already read); a fast retry
+  that succeeds before the lagged read is not handled again; a revoke notice meeting a live grant is checked again by
+  the lagged read; a late-committed event older than the fast read is picked by the lagged read; a failed fast read
+  falls to the lagged read; `AHEAD_MAX`.
+- [CMMI] with the monitor: an accept stored within the test's 1 s wait (lagS 0.3 s), not handled again by the lagged
+  run; [CMMK] a fast and a lagged read of one arrival, either first: never two inbox reads at once, each arrival decided
+  once; [CMMC] a change without an id still waits `lagS`.
+
+### Dependencies
+
+- `dev-boiler` pinned to `v1.2.10` (was the default branch, 1.2.7 in the lockfile): fixes the multi-process
+  daily-rotation archive race, and no throw on stream errors.
+
 ## [0.32.0] - 2026-12-09
 
 ### Fixed

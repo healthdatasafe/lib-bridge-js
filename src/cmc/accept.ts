@@ -22,7 +22,8 @@ import type { CmcRelationshipRecord } from './types.ts';
 import { logKey } from './logKey.ts';
 
 export type RefusalReason = 'host' | 'unknown_invite' | 'wrong_person' | 'key';
-export type ArrivalOutcome = 'done' | 'skip' | 'retry' | { refused: RefusalReason };
+/** `defer` (a tentative run only): it would be skipped or refused; nothing done, the lagged read decides. */
+export type ArrivalOutcome = 'done' | 'skip' | 'retry' | 'defer' | { refused: RefusalReason };
 
 /** Where the expected username of an invite lives: `requesterMeta.hdsExpectedUsername` ('' = none). */
 export const EXPECTED_USERNAME_KEY = 'hdsExpectedUsername';
@@ -100,18 +101,24 @@ export function defaultUserKey (id: { username: string, host: string }): string 
   return cmc.counterpartySlug(id);
 }
 
-/** One `consent/accept-cmc` arrival. Never throws for a refusal; throws (→ retry) on a transient failure. */
-export async function processAccept (ctx: Ctx, event: any): Promise<ArrivalOutcome> {
+/**
+ * One `consent/accept-cmc` arrival. Never throws for a refusal; throws (→ retry) on a transient failure.
+ * `tentative` (the inbox's fast read, seconds after the arrival): a verdict that would skip or refuse it is not taken on
+ * data that fresh (no alert, no revoke, nothing recorded): `defer`, and the lagged read decides, as before.
+ */
+export async function processAccept (ctx: Ctx, event: any, tentative = false): Promise<ArrivalOutcome> {
   const started = ctx.now();
   const v = await verify(ctx, event);
-  if (v === 'skip' || v === 'retry') {
-    if (v === 'skip') record('cmc:accept', '4xx', started, ctx);
+  if (v === 'retry') return v;
+  if (tentative && (v === 'skip' || 'refused' in v)) return 'defer';
+  if (v === 'skip') {
+    record('cmc:accept', '4xx', started, ctx);
     return v;
   }
   if ('refused' in v) return await refuse(ctx, event, v.refused, started);
 
   const userKey = (ctx.hooks.userKeyFor ?? defaultUserKey)({ username: v.username, host: v.host });
-  if (!isValidCmcUserKey(userKey)) return await refuse(ctx, event, 'key', started);
+  if (!isValidCmcUserKey(userKey)) return tentative ? 'defer' : await refuse(ctx, event, 'key', started);
 
   const res = await withLease(ctx, userKey, () => store(ctx, userKey, event, v));
   if (res.busy) return 'retry';

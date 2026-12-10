@@ -6,7 +6,8 @@
  *
  * Periodic work (inbox, scope answers, reconciliation) runs on the scheduler worker only;
  * everything touching one relationship runs under its owned, generation-checked lease. With
- * `cmc:inbox:monitor`, the inbox also runs on a change (inboxMonitor.ts), polled every `fallbackS` meanwhile.
+ * `cmc:inbox:monitor`, the inbox also runs on a change (inboxMonitor.ts), handling the changed events at once (read by
+ * id) and again once `lagS` old as the safety net, polled every `fallbackS` meanwhile.
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
@@ -175,10 +176,16 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       probe();
       if (!ctx.isScheduler()) return;
       // with the inbox monitor subscribed, the inbox poll is only its safety net
+      /** The inbox events the monitor saw that no run has taken yet: the next run (whichever) reads them by id. */
+      const fastIds = new Set<string>();
       const inbox: Loop = {
         name: 'inbox',
         everyMs: () => watch?.state === 'connected' ? ctx.o.inbox.monitor.fallbackMs : ctx.o.inbox.intervalMs,
-        run: (method) => inboxTick(ctx, method)
+        run: (method) => {
+          const ids = [...fastIds];
+          fastIds.clear();
+          return inboxTick(ctx, method, ids);
+        }
       };
       inboxLoop = inbox;
       let startPass = false;
@@ -209,7 +216,11 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       }
       if (ctx.o.inbox.monitor.enabled) {
         watch = startInboxWatch(ctx, options.inboxMonitorFactory ?? pryvInboxMonitor, {
-          push: () => { if (started) runLoop(ctx, inbox, true); },
+          push: (ids) => {
+            if (!started) return;
+            for (const id of ids) fastIds.add(id);
+            runLoop(ctx, inbox, true);
+          },
           changed: () => { if (started) arm(ctx, inbox); }
         });
       }

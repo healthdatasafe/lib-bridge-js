@@ -12,6 +12,7 @@ import { unionPermissions, levelContains, dataPermissions, keepShareStreams } fr
 import { withLease } from '../src/cmc/context.ts';
 import { teardownLocked } from '../src/cmc/revoke.ts';
 import { pryvInboxMonitor } from '../src/cmc/inboxMonitor.ts';
+import { inboxTick } from '../src/cmc/inbox.ts';
 import type { CmcHooks, CmcRelationships, CmcRelationshipsOptions, InboxMonitorFactory, InboxMonitorHandlers, InboxMonitorScope } from '../src/cmc/types.ts';
 import { FakeBridge, FakeGrant, htmlAnswerError } from './helpers/cmcFake.ts';
 
@@ -559,6 +560,8 @@ describe('[CMC] CMC relationship module', function () {
     return w;
   }
   const cursorState = () => bridge.ofType('sync-status/bridge').find(e => e.streamIds.includes('main-cmc'))?.content;
+  /** Accept arrivals decided so far (each handling records one, a repeat of a stored one included). */
+  const acceptRecords = () => telemetry.allMethods.filter(m => m === 'cmc:accept').length;
 
   it('[CMIH] an idle inbox persists its cursor on the first tick, then advances it at most once per EMPTY_ADVANCE_S', async () => {
     const { EMPTY_ADVANCE_S } = await import('../src/cmc/inbox.ts');
@@ -620,6 +623,169 @@ describe('[CMC] CMC relationship module', function () {
     await t.inboxTick();
     assert.equal(await getCredentialEvent(KEY('alice')), null);
     assert.ok(await getCredentialEvent(KEY('bob')) != null);
+  });
+
+  // ---- the fast read: inbox events the monitor saw, by id, with no lag ---- //
+
+  describe('[CMIJ] the fast read', function () {
+    const fastTick = async (...ids: string[]) => { await inboxTick(await t.ctx(), 'cmc:inbox-push', ids); };
+    const storedLines = () => calls.accepted.length;
+
+    it('[CMIJ1] an accept is handled at once; the lagged read skips it, then moves past it and forgets it', async () => {
+      await t.inboxTick(); // cursor at 9880
+      const a = await connect('alice', 10000);
+      await fastTick(a.arrival.id);
+      assert.ok(await getCredentialEvent(KEY('alice')) != null, 'stored with no lag');
+      assert.equal(storedLines(), 1);
+      assert.deepEqual(cursorState()?.ahead, [{ id: a.arrival.id, time: 10000 }]);
+      assert.equal(cursorState()?.cursor, 9880, 'the cursor is the lagged read\'s alone');
+      // the same id again (the monitor saw a change of it): not even read
+      const getOnes = bridge.calls.filter(c => c.method === 'events.getOne' && c.params.id === a.arrival.id).length;
+      const [grantCalls, accepts] = [a.grant.calls.length, acceptRecords()];
+      await fastTick(a.arrival.id);
+      assert.equal(bridge.calls.filter(c => c.method === 'events.getOne' && c.params.id === a.arrival.id).length, getOnes);
+      clock += 130_000;
+      await t.inboxTick();
+      assert.deepEqual([a.grant.calls.length, acceptRecords(), storedLines()], [grantCalls, accepts, 1], 'the lagged read does not handle it again');
+      assert.deepEqual([cursorState()?.cursor, cursorState()?.overlapIds], [10000, [a.arrival.id]]);
+      // once the cursor is past it, it leaves the state
+      await connect('bob', 10001);
+      clock += 10_000;
+      await t.inboxTick();
+      assert.equal(storedLines(), 2);
+      assert.deepEqual(cursorState()?.ahead, []);
+    });
+
+    it('[CMIJ2] an accept the fast read would refuse or skip is left to the lagged read: no alert, no revoke before it, one each after', async () => {
+      await t.inboxTick();
+      const p = person('alice');
+      const inviteEventId = await invite('alice', 'bc-x');
+      const e = arrive({ endpoint: p.endpoint, bc: 'bc-x', inviteEventId, username: 'mallory', time: 10000 });
+      const gone = await connect('bob', 10000);
+      gone.grant.state = 'gone';
+      const accepts = acceptRecords();
+      await fastTick(e.id, gone.arrival.id);
+      assert.deepEqual([alertsSent().length, revokesSent().length, acceptRecords()], [0, 0, accepts], 'nothing done, nothing recorded');
+      assert.deepEqual(cursorState()?.ahead, []);
+      clock += 130_000;
+      await t.inboxTick();
+      assert.deepEqual([alertsSent().length, revokesSent().length], [1, 1], 'refused by the lagged read');
+      assert.equal(acceptRecords(), accepts + 2, 'both decided once, by the lagged read');
+      clock += 10_000;
+      await t.inboxTick();
+      assert.deepEqual([alertsSent().length, revokesSent().length, acceptRecords()], [1, 1, accepts + 2]);
+      assert.equal(await getCredentialEvent(KEY('bob')), null);
+    });
+
+    it('[CMIJ7] a fast read that fails leaves its ids to the lagged read', async () => {
+      await t.inboxTick();
+      const a = await connect('alice', 10000);
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => {
+        if (cs[0]?.method === 'events.getOne' && cs[0].params.id === a.arrival.id) throw htmlAnswerError();
+        return realApi(cs);
+      };
+      await fastTick(a.arrival.id);
+      assert.equal(storedLines(), 0);
+      assert.deepEqual([cursorState()?.ahead, cursorState()?.retry], [[], []]);
+      clock += 130_000;
+      await t.inboxTick();
+      assert.equal(storedLines(), 1);
+    });
+
+    it('[CMIJ8] with AHEAD_MAX arrivals ahead of the cursor, the fast read waits for the lagged read', async () => {
+      const { AHEAD_MAX, inboxStore, INBOX_STATE_KEY } = await import('../src/cmc/inbox.ts');
+      await t.inboxTick();
+      const ctx = await t.ctx();
+      const ahead = Array.from({ length: AHEAD_MAX }, (_, i) => ({ id: 'x' + i, time: 9990 }));
+      await inboxStore(ctx).patch(INBOX_STATE_KEY, { ahead });
+      const a = await connect('alice', 10000);
+      await fastTick(a.arrival.id);
+      assert.equal(storedLines(), 0);
+      assert.equal(bridge.calls.filter(c => c.method === 'events.getOne' && c.params.id === a.arrival.id).length, 0, 'not read');
+      clock += 130_000;
+      await t.inboxTick();
+      assert.equal(storedLines(), 1);
+      assert.deepEqual(cursorState()?.ahead, [], 'all behind the cursor now');
+    });
+
+    it('[CMIJ3] left alone: an unknown id, an event off the inbox or of another type, one behind the cursor, one at the cursor already read', async () => {
+      const old = await connect('alice', 9000);
+      await t.inboxTick(); // alice read; cursor 9000 then 9880
+      const atCursor = await connect('bob', 9880); // read by the lagged read below, at the cursor
+      clock += 1000;
+      await t.inboxTick();
+      assert.deepEqual(cursorState()?.overlapIds, [atCursor.arrival.id]);
+      const other = bridge.add({ time: 10000, streamIds: ['main-cmc'], type: ACCEPT, content: {} });
+      const chat = bridge.add({ time: 10000, streamIds: [':_cmc:inbox'], type: 'message/cmc', content: {} });
+      const late = await connect('carol', 9500); // committed late, behind the cursor: the lagged read is past it, as before
+      calls.accepted.length = 0;
+      await fastTick('nope', other.id, chat.id, late.arrival.id, old.arrival.id, atCursor.arrival.id);
+      assert.deepEqual(calls.accepted, []);
+      assert.deepEqual(cursorState()?.ahead, []);
+      assert.equal(await getCredentialEvent(KEY('carol')), null);
+    });
+
+    it('[CMIJ4] a fast read that cannot decide goes to the retry list; retried before the lagged read reaches it, handled once', async () => {
+      await t.inboxTick();
+      const a = await connect('alice', 10000);
+      a.grant.state = 'unknown';
+      await fastTick(a.arrival.id);
+      assert.deepEqual(cursorState()?.retry.map((r: any) => [r.id, r.attempts]), [[a.arrival.id, 1]]);
+      assert.ok(telemetry.errors.includes('cmc_inbox_retry'));
+      a.grant.state = 'live';
+      clock += 31_000;
+      await t.inboxTick();
+      assert.equal(storedLines(), 1, 'the retry stored it');
+      assert.deepEqual(cursorState()?.ahead, [{ id: a.arrival.id, time: 10000 }], 'not reached by the lagged read yet');
+      const [grantCalls, accepts] = [a.grant.calls.length, acceptRecords()];
+      clock += 100_000;
+      await t.inboxTick();
+      assert.equal(cursorState()?.cursor, 10000, 'the lagged read reached it');
+      assert.deepEqual([a.grant.calls.length, acceptRecords(), storedLines()], [grantCalls, accepts, 1], 'the lagged read does not handle it again');
+      assert.deepEqual(cursorState()?.retry, []);
+    });
+
+    it('[CMIJ5] a revoke notice whose grant still answers is checked again by the lagged read', async () => {
+      await t.inboxTick();
+      const a = await connect('alice', 10000, 't1', 'bc-a');
+      await fastTick(a.arrival.id);
+      const r = bridge.add({ time: 10000, streamIds: [':_cmc:inbox'], type: REVOKE, content: { backChannelAccessId: 'bc-a' } });
+      await fastTick(r.id);
+      assert.equal(calls.revoked.length, 0, 'live: nothing ended');
+      assert.deepEqual(cursorState()?.ahead.map((x: any) => x.id), [a.arrival.id], 'not handled for good');
+      a.grant.state = 'gone'; // the person's core deletes the grant after delivering the notice
+      clock += 130_000;
+      await t.inboxTick();
+      assert.deepEqual(calls.revoked.map(x => [x.userKey, x.reason]), [[KEY('alice'), 'grant-gone']]);
+      // a revoke the fast read ends is not handled again
+      const b = await connect('bob', 10200, 't1', 'bc-b');
+      await fastTick(b.arrival.id);
+      b.grant.state = 'gone';
+      const rb = bridge.add({ time: 10200, streamIds: [':_cmc:inbox'], type: REVOKE, content: { backChannelAccessId: 'bc-b' } });
+      await fastTick(rb.id);
+      assert.equal(calls.revoked.length, 2);
+      const reads = b.grant.calls.length;
+      const lists = bridge.calls.filter(c => c.method === 'events.get' && c.params.streams[0] === 'main-users').length;
+      clock += 200_000;
+      await t.inboxTick();
+      assert.equal(cursorState()?.cursor, 10200, 'the lagged read went past both');
+      assert.equal(calls.revoked.length, 2);
+      assert.equal(b.grant.calls.length, reads, 'no grant check again');
+      assert.equal(bridge.calls.filter(c => c.method === 'events.get' && c.params.streams[0] === 'main-users').length, lists, 'the notice not handled again');
+    });
+
+    it('[CMIJ6] an event committed late, older than the last fast read and never seen by the monitor, is picked by the lagged read', async () => {
+      await t.inboxTick();
+      const a = await connect('alice', 10000);
+      await fastTick(a.arrival.id);
+      const late = await connect('bob', 9990); // time before the fast read, committed after it
+      clock += 130_000;
+      await t.inboxTick();
+      assert.deepEqual(calls.accepted.map(c => c.userKey), [KEY('alice'), KEY('bob')]);
+      assert.ok(await getCredentialEvent(KEY('bob')) != null);
+      assert.equal(late.arrival.time, 9990);
+    });
   });
 
   // ---- revocation ---- //
@@ -1189,17 +1355,85 @@ describe('[CMC] CMC relationship module', function () {
       assert.equal(inboxReads() - n, 1, 'a burst is one run');
     });
 
-    it('[CMMC] a change is run once it is lagS old, not before', async () => {
+    it('[CMMC] a change without an id (nothing to read by id) is run once it is lagS old, not before', async () => {
       await startWith({ enabled: true, debounceMs: 10 }, { lagS: 0.1 });
       await wait(connected, 'connected');
       const a = await connect('bob', 10000);
       const before = inboxReads();
-      made[0]!.on.change(a.arrival);
+      made[0]!.on.change({ time: a.arrival.time });
       await sleepMs(40);
       assert.equal(inboxReads(), before, 'not readable yet: no run');
       clock += 200;
       await wait(() => calls.accepted.length === 1, 'run once readable');
       assert.equal(inboxReads() - before, 1);
+    });
+
+    it('[CMMI] an accept the monitor sees is stored within seconds, not lagS; the run once it is lagS old does not handle it again', async () => {
+      await startWith({ enabled: true, debounceMs: 10 }, { lagS: 0.3 });
+      await wait(connected, 'connected');
+      const a = await connect('alice', 10000);
+      const accepts = acceptRecords();
+      made[0]!.on.change(a.arrival);
+      // `wait` gives up after about 1 s
+      await wait(() => calls.accepted.length === 1, 'stored by the fast read');
+      assert.ok(await getCredentialEvent(KEY('alice')) != null);
+      assert.ok(cursorState()?.cursor < 10000, 'before the lagged read reached it');
+      clock += 1000;
+      // a run that reads it lagged (not left to the timer, set on the clock at the change)
+      made[0]!.on.change({ time: 9000 });
+      await wait(() => cursorState()?.cursor === 10000, 'the lagged read reached it');
+      await sleepMs(30);
+      assert.deepEqual([calls.accepted.length, acceptRecords()], [1, accepts + 1], 'handled once');
+      assert.ok(telemetry.allMethods.includes('cmc:inbox-push'));
+    });
+
+    it('[CMMK] a fast read and a lagged read of one arrival never run at once: handled once, whichever comes first', async () => {
+      await startWith({ enabled: true, debounceMs: 5 });
+      await wait(connected, 'connected');
+      let gate: 'events.get' | 'events.getOne' | null = 'events.get';
+      let release!: () => void;
+      let blocked = 0;
+      let active = 0;
+      let maxActive = 0;
+      const realApi = bridge.api.bind(bridge);
+      bridge.api = async (cs: any[]) => {
+        const inbox = cs[0]?.method === 'events.getOne' || (cs[0]?.method === 'events.get' && cs[0].params.streams[0] === ':_cmc:inbox');
+        if (!inbox) return realApi(cs);
+        active++;
+        maxActive = Math.max(maxActive, active);
+        try {
+          if (cs[0].method === gate) {
+            gate = null;
+            blocked++;
+            await new Promise<void>(resolve => { release = resolve; });
+          }
+          return await realApi(cs);
+        } finally { active--; }
+      };
+      // 1. the lagged read first: a change it can read now (no id), held in its read; the monitor then sees the accept
+      const a = await connect('alice', 10000 - 120);
+      const accepts = acceptRecords();
+      made[0]!.on.change({ time: 9000 });
+      await wait(() => blocked === 1, 'the lagged read held');
+      made[0]!.on.change(a.arrival);
+      await sleepMs(30);
+      release();
+      await wait(() => calls.accepted.length === 1, 'stored');
+      await sleepMs(50);
+      assert.equal(calls.accepted.length, 1, 'the run after it does not handle it again');
+      // 2. the fast read first, held in its read; a lagged run asked for meanwhile
+      gate = 'events.getOne';
+      const b = await connect('bob', 10000 - 120);
+      made[0]!.on.change(b.arrival);
+      await wait(() => blocked === 2, 'the fast read held');
+      made[0]!.on.change({ time: 9000 });
+      await sleepMs(30);
+      release();
+      await wait(() => calls.accepted.length === 2, 'stored');
+      await sleepMs(50);
+      assert.deepEqual(calls.accepted.map(c => c.userKey), [KEY('alice'), KEY('bob')]);
+      assert.equal(acceptRecords(), accepts + 2, 'each decided once');
+      assert.equal(maxActive, 1, 'never two inbox reads at once');
     });
 
     it('[CMMD] a change during a run: never two runs at once, one more run right after', async () => {
