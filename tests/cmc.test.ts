@@ -529,6 +529,19 @@ describe('[CMC] CMC relationship module', function () {
     assert.equal(cmcRel.health().inboxLagS, 10060 - 9890);
   });
 
+  it('[CMIK] B-2026-12-10-3: the lagged read runs on the core\'s clock; a bridge clock 300 s ahead never moves the cursor past an arrival the core commits later', async () => {
+    bridge.deltaTime = -300; // core now = 9700 while the bridge says 10000
+    await t.inboxTick();
+    assert.equal(cursorState()?.cursor, 9700 - 120, 'idle cursor at the core\'s now - lagS, not the bridge\'s (9880)');
+    await connect('alice', 9650); // committed by the core at its time 9650, after that tick
+    await t.inboxTick();
+    assert.equal(await getCredentialEvent(KEY('alice')), null, 'inside the lag on the core\'s clock');
+    clock += 120_000;
+    await t.inboxTick();
+    assert.ok(await getCredentialEvent(KEY('alice')) != null, 'read once lagS old on the core\'s clock');
+    assert.equal(cmcRel.health().inboxLagS, Math.round(9820 - 9650), 'health measures the lag on the core\'s clock');
+  });
+
   it('[CMID] more than one page is read in time order', async () => {
     const ctx = await t.ctx();
     const { PAGE_LIMIT } = await import('../src/cmc/inbox.ts');

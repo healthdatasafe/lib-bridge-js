@@ -205,6 +205,16 @@ export function nowS (ctx: Ctx): number {
 }
 
 /**
+ * Now on the bridge core's clock (s): the inbox events' `time` is that core's (B-2026-12-10-3). `pryv.Connection` keeps
+ * the offset from each answer's `meta.serverTime` (`deltaTime`); without it, the bridge's clock.
+ */
+export function coreNowS (ctx: Ctx): number {
+  let delta: unknown;
+  try { delta = (ctx.bridge() as { deltaTime?: unknown }).deltaTime; } catch { delta = undefined; }
+  return nowS(ctx) + (typeof delta === 'number' && Number.isFinite(delta) ? delta : 0);
+}
+
+/**
  * An access id's base: open-pryv.io 2.0.0-rc.100 names an access updated by `accesses.update` or
  * `consent/scope-update-cmc` `<base>:<serial>`, so one access reaches us in several forms.
  */

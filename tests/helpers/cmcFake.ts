@@ -20,6 +20,8 @@ export class FakeBridge {
   calls: Array<{ method: string, params: any }> = [];
   /** How a scope request ends: delivered at once, or failed. */
   scopeRequest: 'delivered' | 'failed' = 'delivered';
+  /** The core's clock less the bridge's, as `pryv.Connection` keeps it (undefined: no answer carried `meta`). */
+  deltaTime: number | undefined = undefined;
 
   async api (calls: any[]): Promise<any[]> {
     this.calls.push(...calls);

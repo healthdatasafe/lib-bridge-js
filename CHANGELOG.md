@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.33.5] - 2026-12-10
+
+### Fixed
+
+- **CMC inbox: the lagged read runs on the bridge core's clock** (B-2026-12-10-3). Its window ended at the bridge's
+  `now - lagS`, while the inbox events' `time` is stamped by the bridge's core; a bridge clock more than `lagS` ahead of
+  its core moved the cursor (the idle advance included) past arrivals the core had not committed yet, and they were never
+  handled. `toTime` is now the core's `now - lagS` (`pryv.Connection`'s `deltaTime`, the bridge's clock without it), and
+  health's `inboxLagS` is measured on the same clock. Left, accepted as rare: a write that becomes visible more than
+  `lagS` after its own stamp is still behind the cursor (a rescan with handled ids would cover it; see the bug entry).
+
+### Tests
+
+- [CMIK] a bridge clock 300 s ahead of its core: the idle cursor stays at the core's `now - lagS`, a later arrival is
+  read once `lagS` old on the core's clock.
+
 ## [0.33.4] - 2026-12-10
 
 ### Fixed
