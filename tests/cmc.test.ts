@@ -726,6 +726,21 @@ describe('[CMC] CMC relationship module', function () {
       assert.equal(await getCredentialEvent(KEY('carol')), null);
     });
 
+    it('[CMIJ9] a trashed accept, which the core still answers by id (`trashed: true`), is left alone', async () => {
+      await t.inboxTick();
+      const a = await connect('alice', 10000);
+      bridge.events.find(e => e.id === a.arrival.id)!.trashed = true;
+      const [r] = await bridge.api([{ method: 'events.getOne', params: { id: a.arrival.id } }]);
+      assert.equal(r.event?.trashed, true, 'the fake answers as the core');
+      await fastTick(a.arrival.id);
+      assert.equal(storedLines(), 0);
+      assert.deepEqual([cursorState()?.ahead, cursorState()?.retry ?? []], [[], []]);
+      assert.equal(await getCredentialEvent(KEY('alice')), null);
+      clock += 130_000;
+      await t.inboxTick();
+      assert.equal(storedLines(), 0, 'nor by the lagged read');
+    });
+
     it('[CMIJ4] a fast read that cannot decide goes to the retry list; retried before the lagged read reaches it, handled once', async () => {
       await t.inboxTick();
       const a = await connect('alice', 10000);

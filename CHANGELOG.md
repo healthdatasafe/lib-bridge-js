@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-10
+
+### Dependencies
+
+- `dev-boiler` pinned to `v1.2.11`: log retention (`rotation.days`) is enforced by a sweep of the log folder at start
+  and at each new day, whatever the audit file says. A change of the file log level no longer orphans the tracked files
+  (the audit file was named after a hash of the options), and a torn audit write no longer leaves a process without
+  retention.
+
+### Tests
+
+- The fake bridge core answers `events.getOne` for a trashed event with the event (`trashed: true`), as the core does,
+  not `unknown-resource`. [CMIJ9] a trashed accept read by the fast read is left alone, and by the lagged read.
+- Changelog: the three `### Security` headings of 0.32.0 merged into one.
+
 ## [0.33.0] - 2026-12-10
 
 ### Changed
@@ -79,13 +94,7 @@
 ### Security
 
 - Dev dependencies: every glob below 14.0.6 (GHSA-c6wh-w8c3-cv3g, medium; glob 7 under source-licenser and c8 included) and every minimatch from 7 to 11.0.9 lifted by two range overrides; c8's test-exclude to 7.0.2 where it was 6 (it calls glob 7's callback API). Lockfile; nothing shipped changes.
-
-### Security
-
 - Dev dependencies: glob ≥ 14.0.6 and minimatch ≥ 11.0.10 (Dependabot glob GHSA medium, minimatch GHSA medium / low; overrides lift glob 10-13 and minimatch 9-10 where a dev tool still pins them). Lockfile; nothing shipped changes.
-
-### Security
-
 - `ws` ≥ 8.23.0 through an `engine.io-client` override (GHSA-37g9-w4hg-h9qr, high; hds-lib → @pryv/socket.io → engine.io-client pins `~8.21.0`, B-2026-12-03-2). Lockfile only; a browser bundle uses the native WebSocket, so nothing shipped changes.
 
 ## [0.31.0] - 2026-12-09
