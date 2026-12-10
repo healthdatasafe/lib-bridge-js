@@ -11,7 +11,7 @@
  */
 import type { Application } from 'express';
 import boiler from 'dev-boiler';
-import { CmcRelationshipError, createContext, getEntry, listEntries, record, logDetail, noteCoreDown, sameAccess, type Ctx, type Entry } from './context.ts';
+import { CmcRelationshipError, createContext, coreNowS, getEntry, listEntries, record, logDetail, noteCoreDown, sameAccess, type Ctx, type Entry } from './context.ts';
 import { inboxTick, type InboxRunMethod } from './inbox.ts';
 import { pryvInboxMonitor, startInboxWatch, type InboxWatch } from './inboxMonitor.ts';
 import { scopeTick, widen, replace, requestDataSet, openRequest } from './scope.ts';
@@ -256,7 +256,7 @@ export function createCmcRelationships (options: CmcRelationshipsOptions): CmcRe
       return {
         scope: { ...scopeState.health },
         activeRelationships: seen?.activeRelationships ?? null,
-        inboxLagS: seen?.cursor != null ? Math.max(0, Math.round(lastCtx!.now() / 1000 - seen.cursor)) : null,
+        inboxLagS: seen?.cursor != null ? Math.max(0, Math.round(coreNowS(lastCtx!) - seen.cursor)) : null,
         inboxMonitor: watch == null ? 'off' : watch.state
       };
     },

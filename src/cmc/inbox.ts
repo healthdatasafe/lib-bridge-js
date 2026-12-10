@@ -17,7 +17,7 @@
  */
 import { SyncStateStore } from '../lib/syncState.ts';
 import { getCmcStreamId } from '../lib/bridgeAccount.ts';
-import { nowS, recordError, record, logDetail, noteCoreDown, type Ctx } from './context.ts';
+import { nowS, coreNowS, recordError, record, logDetail, noteCoreDown, type Ctx } from './context.ts';
 import { processAccept, type ArrivalOutcome } from './accept.ts';
 import { processRevokeNotice } from './revoke.ts';
 
@@ -188,8 +188,9 @@ export async function inboxTick (ctx: Ctx, method: InboxRunMethod = 'cmc:inbox-p
     await persist();
   }
 
-  // 2. new arrivals, oldest first, page by page
-  const toTime = nowS(ctx) - ctx.o.inbox.lagS;
+  // 2. new arrivals, oldest first, page by page. On the core's clock: a bridge clock ahead of it by more than lagS would
+  // move the cursor past events the core has not committed yet (B-2026-12-10-3)
+  const toTime = coreNowS(ctx) - ctx.o.inbox.lagS;
   let drained = false;
   for (;;) {
     if (state.cursor > toTime) { drained = true; break; }
