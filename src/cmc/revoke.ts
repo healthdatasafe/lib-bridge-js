@@ -107,9 +107,10 @@ export async function revoke (ctx: Ctx, userKey: string): Promise<void> {
 
 /**
  * An inbox `consent/revoke-cmc`: selects candidates, each confirmed by access-info. `retry` when
- * a candidate's state could not be told or its teardown did not happen.
+ * a candidate's state could not be told or its teardown did not happen; `live` when a candidate's
+ * grant still answers (nothing done for it: the person's core deletes it after delivering the notice).
  */
-export async function processRevokeNotice (ctx: Ctx, event: any): Promise<'done' | 'retry'> {
+export async function processRevokeNotice (ctx: Ctx, event: any): Promise<'done' | 'retry' | 'live'> {
   const raw = cmc.revocationFromEvent(event);
   if (raw.superseded != null) return 'done';
   // access ids by base on both sides: the notice and the record may name the back-channel in different forms (`<base>:<serial>`)
@@ -119,6 +120,7 @@ export async function processRevokeNotice (ctx: Ctx, event: any): Promise<'done'
     revokedAccessIds: raw.revokedAccessIds.map(accessBase)
   };
   let retry = false;
+  let live = false;
   for (const entry of await listEntries(ctx)) {
     const r = entry.record;
     const matches = cmc.revocationMatches(notice, {
@@ -130,6 +132,7 @@ export async function processRevokeNotice (ctx: Ctx, event: any): Promise<'done'
     if (!matches) continue;
     const { state, result } = await confirm(ctx, entry);
     if (state === 'unknown' || result === 'busy' || result === 'hook-failed') retry = true;
+    if (state === 'live') live = true;
   }
-  return retry ? 'retry' : 'done';
+  return retry ? 'retry' : live ? 'live' : 'done';
 }

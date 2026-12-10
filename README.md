@@ -271,7 +271,7 @@ resolved in `createContext()` (`src/cmc/context.ts`, the `DEFAULTS` constant) ex
 | `cmc:inbox:initialCursor` | `inbox.initialCursor` | `null` | Pryv seconds where a first run starts reading the inbox (set by a migration) |
 | `cmc:inbox:monitor` | `inbox.monitor` | off | `true` or `{ enabled: true, … }`: subscribe to the inbox over socket.io instead of polling it every `intervalS` (see below) |
 | `cmc:inbox:monitor:fallbackS` | `inbox.monitor.fallbackS` | `600` | poll interval while the monitor is subscribed (back to `intervalS` while it is not) |
-| `cmc:inbox:monitor:debounceMs` | `inbox.monitor.debounceMs` | `2000` | a run waits this long after the first change it can read: a burst is one run |
+| `cmc:inbox:monitor:debounceMs` | `inbox.monitor.debounceMs` | `2000` | a run waits this long after a change (or after the first change its lagged read can see): a burst is one run |
 | `cmc:inbox:monitor:retryS` | `inbox.monitor.retryS` | `30` | first wait before opening again a monitor that could not open or was lost; doubles up to 600 |
 | `cmc:scope:pollIntervalS` | `scope.pollIntervalS` | `60` | scope-answer poll interval |
 | `cmc:reconcile:intervalS` | `reconcile.intervalS` | `900` | reconciliation interval |
@@ -289,8 +289,14 @@ Off by default: the inbox is read every `intervalS`. On, the scheduler worker op
 account's `:_cmc:inbox`, woken by the core's `eventsChanged` over socket.io (on a connection of its own), and an inbox
 event runs the same inbox loop (`cmc:inbox-push` in telemetry, `cmc:inbox-poll` for the timer's runs). Not a scoped
 subscription: the core writes an accept's inbox copy itself and notifies no scope of it, so each events change of the
-bridge account is one inbox read (`modifiedSince`). `connected` once the core has answered on the socket. The loop reads `lagS` behind now, so a change is run once it is `lagS`
-old, then after `debounceMs`; never two runs at once (a change during a run makes one more run after it). The poll stays
+bridge account is one inbox read (`modifiedSince`). `connected` once the core has answered on the socket. A change is
+run after `debounceMs`, and that run handles the changed accept or revoke at once, read by id (an accept is stored
+within seconds). The loop's own read stays `lagS` behind now, so a change is also run once it is `lagS` old: that read
+is the safety net (an event committed late, a change the monitor never saw) and skips what was already handled (the
+inbox state's `ahead` list, by event id). Only a decision on settled data is taken by the fast read: an accept it
+would skip or refuse (no alert, no revoke), and a revoke notice whose grant still answers (the person's core deletes the
+grant after delivering the notice), are left to that read. Never two runs at once (a change during a run makes one
+more run after it), so one arrival is never handled twice at once. The poll stays
 as a safety net: every `fallbackS` while subscribed, every `intervalS` while not. One line on each connect, disconnect
 and failed opening (never the endpoint); a monitor that could not open, or that its transport gave up, is opened again
 after `retryS`, doubling up to 600 s. `stop()` closes it. `health().inboxMonitor` says `off`, `connected` or

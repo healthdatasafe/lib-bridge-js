@@ -1,8 +1,10 @@
 /**
  * The inbox monitor (`cmc:inbox:monitor`, default off): instead of reading the inbox every `intervalS`, the scheduler
  * worker watches the bridge account's inbox (`pryv.Monitor`, woken over socket.io) and runs the same inbox loop
- * (`inboxTick`) when an inbox event comes. The loop reads `lagS` behind now (inbox.ts), so a change is run once it is `lagS`
- * old, after `debounceMs`: a burst is one run. The poll stays as a safety net, every `fallbackS` while subscribed and
+ * (`inboxTick`) when an inbox event comes. A change with an id is run after `debounceMs` (a burst is one run), and that
+ * run handles it at once, read by id (the fast read, inbox.ts). The loop's own read stays `lagS` behind now (inbox.ts), so
+ * a change is also run once it is `lagS` old: that read catches what the fast read missed (an event committed late, a
+ * change the monitor never saw) and skips what it handled. The poll stays as a safety net, every `fallbackS` while subscribed and
  * every `intervalS` while not. A monitor that cannot open, or that its transport gave up, is opened again after
  * `retryS`, doubling up to `RETRY_MAX_MS`.
  */
@@ -204,11 +206,12 @@ export interface InboxWatch {
 }
 
 /**
- * Open the monitor and keep it open. `push` runs the inbox (the caller's loop guard: never two runs at once);
- * `changed` is told each time the monitor is subscribed or not any more (the poll's interval follows it).
+ * Open the monitor and keep it open. `push` runs the inbox (the caller's loop guard: never two runs at once), with the
+ * ids of the inbox events seen since the last push, for its fast read (the caller keeps the ones a run in progress has
+ * not taken); `changed` is told each time the monitor is subscribed or not any more (the poll's interval follows it).
  */
 export function startInboxWatch (
-  ctx: Ctx, factory: InboxMonitorFactory, hooks: { push: () => void, changed: (state: InboxWatchState) => void }
+  ctx: Ctx, factory: InboxMonitorFactory, hooks: { push: (fastIds: string[]) => void, changed: (state: InboxWatchState) => void }
 ): InboxWatch {
   const o = ctx.o.inbox.monitor;
   const intervalS = ctx.o.inbox.intervalMs / 1000;
@@ -222,8 +225,10 @@ export function startInboxWatch (
   let retryInMs: number | null = null;
 
   // ---- push runs ---- //
-  /** Per change not run yet: when (ctx clock, ms) a run first reads it (`time` + `lagS`). */
+  /** Per change not run yet: when (ctx clock, ms) a run first reads it: at once by id, `time` + `lagS` by the lagged read. */
   let due: number[] = [];
+  /** The ids seen since the last push, for its fast read. */
+  const fastIds = new Set<string>();
   let pushTimer: NodeJS.Timeout | null = null;
   let pushAt = Infinity;
   const schedule = (): void => {
@@ -244,11 +249,17 @@ export function startInboxWatch (
     // this run reads up to now - lagS: every change due by now
     const now = ctx.now();
     due = due.filter(d => d > now);
-    hooks.push();
+    const ids = [...fastIds];
+    fastIds.clear();
+    hooks.push(ids);
     schedule();
   };
-  const change = (event: { time?: number }): void => {
+  const change = (event: { id?: string, time?: number }): void => {
     const now = ctx.now();
+    if (typeof event?.id === 'string' && event.id !== '') {
+      fastIds.add(event.id);
+      due.push(now);
+    }
     const readable = typeof event?.time === 'number' && Number.isFinite(event.time) ? event.time * 1000 + lagMs : now;
     // an event dated ahead of this clock waits lagS at most: the next poll reads it anyway
     due.push(Math.min(Math.max(readable, now), now + lagMs));
