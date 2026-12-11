@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.33.6] - 2026-12-11
+
+### Security
+
+- `dev-boiler` pinned to `v1.2.12`: js-yaml `^4.3.3` (4.3.2 and later fix the open js-yaml advisories; config files
+  are parsed with it).
+
 ## [0.33.5] - 2026-12-10
 
 ### Fixed
