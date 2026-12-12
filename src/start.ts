@@ -115,7 +115,10 @@ export default async function startCluster (plugin?: PluginBridge, configDir?: s
     // on its own. Installed before launch: a signal during boot still stops what the plugin has started.
     installWorkerShutdown({
       plugin,
-      timeoutMs: Math.max(0, shutdownTimeoutMs - 1000),
+      // 0.33.7 (B-2026-12-12-1): the plugin, then the telemetry flush (1 s), both inside the master's bound
+      timeoutMs: Math.max(0, shutdownTimeoutMs - 2000),
+      flush: () => server.stopObservability(),
+      flushTimeoutMs: 1000,
       logger: { info: (m) => logger.info(m), warn: (m) => logger.warn(m) }
     });
     await server.launch(plugin);

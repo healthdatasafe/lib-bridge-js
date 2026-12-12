@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.33.7] - 2026-12-12
+
+### Fixed
+
+- **A worker's stop flushes its telemetry** (B-2026-12-12-1). `createBridgeApp` dropped the `{ stop }` handle that
+  `initBridgeObservability` returns, so a worker stopped by SIGTERM / SIGINT never exported its open window: every
+  restart of a bridge lost the calls of that window in its backend (76 provider-calls on the Reader chat on 2026-12-11,
+  across five restarts). The handle is kept; the worker runs the plugin's `stop()`, then `server.stopObservability()`
+  (at most 1 s), then exits. The plugin's bound is now `start:shutdownTimeoutMs` − 2 s (was − 1 s), so both fit inside
+  the master's. Telemetry only.
+
+### Tests
+
+- [WSD4] the flush runs after the plugin's stop and before the exit; a hung flush is bounded and logged.
+
 ## [0.33.6] - 2026-12-11
 
 ### Security
