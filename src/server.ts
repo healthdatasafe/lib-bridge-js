@@ -34,6 +34,18 @@ const initAsyncComponents = [
 ];
 
 let app: Application | null = null;
+let observability: { stop: () => Promise<void> } | null = null;
+
+/**
+ * Flush and stop the telemetry emitter (0.33.7, B-2026-12-12-1): its open window is exported, then the timer cleared.
+ * A worker calls it on SIGTERM / SIGINT after its plugin's `stop()`; without it every restart lost the window's calls.
+ * Idempotent; nothing to do when observability is off.
+ */
+async function stopObservability (): Promise<void> {
+  const handle = observability;
+  observability = null;
+  if (handle != null) await handle.stop();
+}
 
 /**
  * The legacy partner-onboarding routes (`/user/*`, `/account/errors`) serve a partner backend
@@ -100,7 +112,8 @@ async function createBridgeApp (plugin?: PluginBridge): Promise<Application> {
 
   // Routes (incl. plugin routes) are all registered now — build the emitter
   // from their patterns. No-op when no collector endpoint is configured.
-  await initBridgeObservability(newApp, pkg, obsHolder, {
+  // 0.33.7 (B-2026-12-12-1): keep the handle so a worker's stop flushes the open window (`stopObservability`)
+  observability = await initBridgeObservability(newApp, pkg, obsHolder, {
     methods: plugin?.observabilityMethods,
     errorCodes: plugin?.observabilityErrors
   });
@@ -136,4 +149,4 @@ async function launch (plugin?: PluginBridge): Promise<Application> {
 // Legacy alias
 const getApp = createBridgeApp;
 
-export { launch, createBridgeApp, getApp, mountPartnerRoutes };
+export { launch, createBridgeApp, getApp, mountPartnerRoutes, stopObservability };

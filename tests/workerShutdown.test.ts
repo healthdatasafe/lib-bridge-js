@@ -54,6 +54,33 @@ describe('[WSD] worker shutdown', () => {
     }
   });
 
+  it('[WSD4] the telemetry flush runs after the plugin stop and before the exit; a hung flush is bounded and logged (B-2026-12-12-1)', async () => {
+    const order: string[] = [];
+    const target = new EventEmitter();
+    await new Promise<void>(resolve => {
+      installWorkerShutdown({
+        plugin: { stop: async () => { await new Promise(resolve => setTimeout(resolve, 10)); order.push('plugin'); } },
+        timeoutMs: 500,
+        logger: silent,
+        flush: async () => { order.push('flush'); },
+        exit: (code) => { order.push(`exit ${code}`); resolve(); },
+        target: target as any
+      });
+      target.emit('SIGTERM', 'SIGTERM');
+    });
+    assert.deepEqual(order, ['plugin', 'flush', 'exit 0']);
+
+    const hung = new EventEmitter();
+    const warns: string[] = [];
+    const code = await new Promise<number>(resolve => {
+      installWorkerShutdown({ timeoutMs: 500, flush: () => new Promise<void>(() => {}), flushTimeoutMs: 30, logger: { info: () => {}, warn: (m) => warns.push(m) }, exit: resolve, target: hung as any });
+      hung.emit('SIGTERM', 'SIGTERM');
+    });
+    assert.equal(code, 0);
+    assert.equal(warns.length, 1);
+    assert.match(warns[0] ?? '', /telemetry flush did not end within 30 ms/);
+  });
+
   describe('[WSDC] with a real cluster worker', function () {
     this.timeout(10000);
     const here = path.dirname(fileURLToPath(import.meta.url));

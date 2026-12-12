@@ -37,20 +37,29 @@ export function installWorkerShutdown (opts: {
   logger: { info (m: string): void; warn (m: string): void };
   exit?: (code: number) => void;
   target?: SignalTarget;
+  /** (0.33.7, B-2026-12-12-1) run after the plugin's stop, at most `flushTimeoutMs`: the telemetry flush */
+  flush?: () => Promise<void>;
+  flushTimeoutMs?: number;
 }): void {
   const { plugin, timeoutMs, logger } = opts;
   const exit = opts.exit ?? ((code: number) => process.exit(code));
   const target = opts.target ?? process;
+  const flushTimeoutMs = opts.flushTimeoutMs ?? 1000;
   let stopping = false;
   const onSignal = (signal: NodeJS.Signals): void => {
     if (stopping) return;
     stopping = true;
     logger.info(`Worker ${process.pid} received ${signal}; stopping the plugin, at most ${timeoutMs} ms`);
-    stopPlugin(plugin, timeoutMs).then(({ result, error }) => {
+    stopPlugin(plugin, timeoutMs).then(async ({ result, error }) => {
       if (result === 'timeout') logger.warn(`Worker ${process.pid}: the plugin's stop() did not end within ${timeoutMs} ms`);
       if (result === 'failed') logger.warn(`Worker ${process.pid}: the plugin's stop() failed: ${(error as Error)?.message ?? String(error)}`);
+      // after the plugin, so its last calls are in the window flushed
+      if (opts.flush != null) {
+        const flushed = await stopPlugin({ stop: opts.flush }, flushTimeoutMs);
+        if (flushed.result !== 'stopped') logger.warn(`Worker ${process.pid}: the telemetry flush ${flushed.result === 'timeout' ? `did not end within ${flushTimeoutMs} ms` : 'failed'}`);
+      }
       exit(0);
-    }, () => exit(0));
+    }).catch(() => exit(0));
   };
   target.on('SIGTERM', onSignal);
   target.on('SIGINT', onSignal);
