@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-23
+
+### Changed
+
+- **hds-lib 2.119.0 → 2.141.0: the 60 s default request timeout now applies.** hds-lib 2.141.0 sets default timeouts
+  on every pryv `Connection`: 60 s per HTTP request for API calls (`api`, `apiOne`, `accessInfo`, ...), 10 min for
+  `createEventWith*` uploads, 5 min for `getEventsStreamed`. A request that runs past it rejects with
+  `pryv.TimeoutError` instead of hanging for the runtime's own limit (about 300 s on Node). A call's own `timeoutMs`
+  wins (0 turns it off). No call in this library is expected to run longer than 60 s per request: its API calls are
+  small (single reads by id, `limit: 1` lookups, webhook and stream management, credential writes), and the user
+  listing goes through `getEventsStreamed` (5 min). Transitively: pryv 3.23.0 → 3.26.0, @pryv/cmc 3.28.0 → 3.29.0.
+
 ## [0.33.7] - 2026-12-12
 
 ### Fixed
